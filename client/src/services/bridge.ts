@@ -244,6 +244,32 @@ export function restoreSystemOutput() {
   return invoke<boolean>('restore_system_output')
 }
 
+// ─── 录音期间暂停媒体（Windows SMTC）───
+
+export interface MediaPauseResult {
+  /** 本次被暂停的会话（应用 ID） */
+  paused: string[]
+  /** 暂停后是否仍有声音；null = 没查或查失败 */
+  audible: boolean | null
+  /** 录音已结束、暂停请求迟到，原生侧什么都没做 */
+  skipped: boolean
+}
+
+/** 预先取到 SMTC 会话管理器，避免第一次录音时才冷启动。 */
+export function prewarmMediaControl() {
+  return invoke<boolean>('prewarm_media_control')
+}
+
+/** 暂停正在播放的媒体；checkAudible 时顺带报告暂停后是否仍有声音。token 用来配对恢复。 */
+export function pauseMediaPlayback(token: string, checkAudible: boolean) {
+  return invoke<MediaPauseResult>('pause_media_playback', { token, checkAudible })
+}
+
+/** 只恢复 pauseMediaPlayback 暂停的、且仍处于暂停状态的会话。返回恢复的个数。 */
+export function resumeMediaPlayback(token: string) {
+  return invoke<number>('resume_media_playback', { token })
+}
+
 export function appendDebugLog(payload: unknown) {
   invoke('append_debug_log', { payload })
 }
