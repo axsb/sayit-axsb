@@ -875,6 +875,10 @@ fn main() {
             commands::permissions::get_platform_permissions,
             commands::permissions::request_accessibility_permission,
             commands::permissions::open_privacy_settings,
+            // Media pause (录音期间暂停正在播放的媒体，结束后只恢复被暂停的)
+            commands::media_pause::prewarm_media_control,
+            commands::media_pause::pause_media_playback,
+            commands::media_pause::resume_media_playback,
             // Shortcuts
             commands::shortcuts::shortcuts_changed,
             commands::shortcuts::test_shortcut,

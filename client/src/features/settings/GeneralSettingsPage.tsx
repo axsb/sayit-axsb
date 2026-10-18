@@ -62,6 +62,7 @@ export default function GeneralSettingsPage() {
   const [volumeLevel, setVolumeLevel] = useState<MicVolumeLevel>('idle')
   const [micError, setMicError] = useState('')
   const [muteSystemAudio, setMuteSystemAudio] = useState(false)
+  const [pauseMedia, setPauseMedia] = useState(false)
   const [protectClipboard, setProtectClipboard] = useState(true)
   const [handsFreeKey, setHandsFreeKey] = useState('AltRight')
   // 按住说话默认不绑（空串），和语音翻译 / 随便问一样设了才开启
@@ -90,9 +91,10 @@ export default function GeneralSettingsPage() {
     // 每项自带 catch 兜底：Promise.all 是 fail-fast，只要一项 reject 就会在其余项
     // 还没回来时提前放行 ready。也不用 rAF，避免 setReady 与赋值分到不同批次。
     void (async () => {
-      const [launch, mute, clip, history, retention, readySound, audioDays, logDays] = await Promise.all([
+      const [launch, mute, pause, clip, history, retention, readySound, audioDays, logDays] = await Promise.all([
         bridge.getAutoLaunch().catch(() => false),
         getSetting('muteSystemAudioWhileRecording', false).catch(() => false),
+        getSetting('pauseMediaWhileRecording', false).catch(() => false),
         getSetting('protectClipboard', true).catch(() => true),
         getSetting('historyEnabled', true).catch(() => true),
         getSetting('audioRetentionEnabled', true).catch(() => true),
@@ -103,6 +105,7 @@ export default function GeneralSettingsPage() {
       if (cancelled) return
       setAutoLaunch(Boolean(launch))
       setMuteSystemAudio(Boolean(mute))
+      setPauseMedia(Boolean(pause))
       setProtectClipboard(Boolean(clip))
       setHistoryEnabled(Boolean(history))
       setAudioRetentionEnabled(Boolean(retention))
@@ -163,6 +166,7 @@ export default function GeneralSettingsPage() {
   const toggleAutoLaunch = async () => { const next = !autoLaunch; setAutoLaunch(next); await bridge.setAutoLaunch(next) }
   const handleMicChange = async (deviceId: string) => { setSelectedMic(deviceId); await setSetting('selectedMic', deviceId); await refreshRecorderSettings() }
   const toggleMuteSystemAudio = async () => { const next = !muteSystemAudio; setMuteSystemAudio(next); await setSetting('muteSystemAudioWhileRecording', next); await refreshRecorderSettings() }
+  const togglePauseMedia = async () => { const next = !pauseMedia; setPauseMedia(next); await setSetting('pauseMediaWhileRecording', next); await refreshRecorderSettings() }
   const toggleProtectClipboard = async () => { const next = !protectClipboard; setProtectClipboard(next); await setSetting('protectClipboard', next); await refreshRecorderSettings() }
   const toggleHistoryEnabled = async () => { const next = !historyEnabled; setHistoryEnabled(next); await setSetting('historyEnabled', next) }
   const toggleAudioRetention = async () => { const next = !audioRetentionEnabled; setAudioRetentionEnabled(next); await setSetting('audioRetentionEnabled', next) }
@@ -319,7 +323,7 @@ export default function GeneralSettingsPage() {
         </Card>
 
         {/* 麦克风排在「偏好设置」前面：它是录音链路的入口，选错设备什么都录不到；
-            而下面那三个开关（提示音、静音外放、剪贴板保护）都是可选的锦上添花。 */}
+            而下面那几个开关（提示音、静音外放、暂停媒体、剪贴板保护）都是可选的锦上添花。 */}
         <MicrophoneSection mics={mics} selectedMic={selectedMic} testing={testing} volumeLevel={volumeLevel}
           virtualDefaultNote={!selectedMic && micPlan?.reason === 'virtual_avoided'
             ? t('mic.virtualDefaultNote', { virtual: micPlan.avoidedName, device: micPlan.chosenName })
@@ -342,6 +346,15 @@ export default function GeneralSettingsPage() {
                 <p className="text-xs text-muted-foreground">{t('settings.prefs.muteSystemAudioDesc')}</p>
               </div>
               <Switch checked={muteSystemAudio} onChange={() => void toggleMuteSystemAudio()} noAnimation={!animate} hidden={!ready} />
+            </div>
+            <div className="flex items-center justify-between border-t border-border pt-4">
+              <div>
+                <p className="text-sm font-medium">{t('settings.prefs.pauseMedia')}</p>
+                <p className="text-xs text-muted-foreground">{t('settings.prefs.pauseMediaDesc')}</p>
+                {/* 两个开关怎么配合不直观：静音是全局一刀切，暂停只管有媒体控件的播放器 */}
+                <p className="text-xs text-muted-foreground">{t('settings.prefs.pauseMediaCombo')}</p>
+              </div>
+              <Switch checked={pauseMedia} onChange={() => void togglePauseMedia()} noAnimation={!animate} hidden={!ready} />
             </div>
             <div className="flex items-center justify-between border-t border-border pt-4">
               <div>

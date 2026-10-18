@@ -100,6 +100,11 @@ windows = { version = "0.58", features = [
   "Win32_UI_Shell_PropertiesSystem",
   "Win32_Media_Audio",
   "Win32_Media_Audio_Endpoints",
+  # 录音期间暂停媒体：系统媒体传输控件（SMTC）+ 进程树快照（排除自身 WebView2 的提示音）
+  "Foundation",
+  "Foundation_Collections",
+  "Media_Control",
+  "Win32_System_Diagnostics_ToolHelp",
 ] }
 # 与 tauri/wry 内部同版本，用于挂 WebView2 的 PermissionRequested 处理器（把麦克风置为持久授权）
 webview2-com = "0.38"

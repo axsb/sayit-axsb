@@ -15,6 +15,8 @@ export interface RecordingSettings {
   noiseSuppression: boolean
   /** 是否在录音期间静音系统输出（防外放被麦克风回采）。默认关闭。 */
   muteSystemAudio: boolean
+  /** 录音期间暂停正在播放的媒体（Windows 媒体控件），结束后只恢复被暂停的。默认关闭。 */
+  pauseMedia: boolean
   /** 插入文本后是否自动还原剪贴板为插入前内容。默认开启。 */
   protectClipboard: boolean
   presets: PromptPreset[]
@@ -42,6 +44,7 @@ export function defaultRecordingSettings(): RecordingSettings {
     micId: '',
     noiseSuppression: true,
     muteSystemAudio: false,
+    pauseMedia: false,
     protectClipboard: true,
     presets: [],
     activePresetId: 'intent',
