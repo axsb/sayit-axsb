@@ -62,6 +62,7 @@ export default function GeneralSettingsPage() {
   const [volumeLevel, setVolumeLevel] = useState<MicVolumeLevel>('idle')
   const [micError, setMicError] = useState('')
   const [muteSystemAudio, setMuteSystemAudio] = useState(false)
+  const [pauseMedia, setPauseMedia] = useState(false)
   const [protectClipboard, setProtectClipboard] = useState(true)
   const [handsFreeKey, setHandsFreeKey] = useState('AltRight')
   const [readySoundEnabled, setReadySoundEnabled] = useState(true)
@@ -83,9 +84,10 @@ export default function GeneralSettingsPage() {
     // 每项自带 catch 兜底：Promise.all 是 fail-fast，只要一项 reject 就会在其余项
     // 还没回来时提前放行 ready。也不用 rAF，避免 setReady 与赋值分到不同批次。
     void (async () => {
-      const [launch, mute, clip, readySound, language] = await Promise.all([
+      const [launch, mute, pause, clip, readySound, language] = await Promise.all([
         bridge.getAutoLaunch().catch(() => false),
         getSetting('muteSystemAudioWhileRecording', false).catch(() => false),
+        getSetting('pauseMediaWhileRecording', false).catch(() => false),
         getSetting('protectClipboard', true).catch(() => true),
         getSetting('readySoundEnabled', true).catch(() => true),
         getLanguagePreference().catch(() => 'auto' as LanguagePreference),
@@ -93,6 +95,7 @@ export default function GeneralSettingsPage() {
       if (cancelled) return
       setAutoLaunch(Boolean(launch))
       setMuteSystemAudio(Boolean(mute))
+      setPauseMedia(Boolean(pause))
       setProtectClipboard(Boolean(clip))
       setReadySoundEnabled(Boolean(readySound))
       setLanguagePreference(language)
@@ -145,6 +148,7 @@ export default function GeneralSettingsPage() {
   const toggleAutoLaunch = async () => { const next = !autoLaunch; setAutoLaunch(next); await bridge.setAutoLaunch(next) }
   const handleMicChange = async (deviceId: string) => { setSelectedMic(deviceId); await setSetting('selectedMic', deviceId); await refreshRecorderSettings() }
   const toggleMuteSystemAudio = async () => { const next = !muteSystemAudio; setMuteSystemAudio(next); await setSetting('muteSystemAudioWhileRecording', next); await refreshRecorderSettings() }
+  const togglePauseMedia = async () => { const next = !pauseMedia; setPauseMedia(next); await setSetting('pauseMediaWhileRecording', next); await refreshRecorderSettings() }
   const toggleProtectClipboard = async () => { const next = !protectClipboard; setProtectClipboard(next); await setSetting('protectClipboard', next); await refreshRecorderSettings() }
   const toggleReadySound = async () => { const next = !readySoundEnabled; setReadySoundEnabled(next); await setSetting('readySoundEnabled', next); await refreshRecorderSettings() }
   const handleHandsFreeChange = async (value: string) => { setHandsFreeKey(value); await setSetting('shortcutHandsFree', value); bridge.notifyShortcutsChanged(); refreshPTTSetting() }
@@ -265,6 +269,13 @@ export default function GeneralSettingsPage() {
           title={t('settings.prefs.muteSystemAudio')}
           description={t('settings.prefs.muteSystemAudioDesc')}
           control={<Switch checked={muteSystemAudio} onChange={() => void toggleMuteSystemAudio()} labelledBy="mute-system-audio-label" noAnimation={!animate} hidden={!ready} />}
+        />
+        {/* 两个开关怎么配合不直观：静音是全局一刀切，暂停只管有媒体控件的播放器 */}
+        <SettingsRow
+          titleId="pause-media-label"
+          title={t('settings.prefs.pauseMedia')}
+          description={<>{t('settings.prefs.pauseMediaDesc')}<br />{t('settings.prefs.pauseMediaCombo')}</>}
+          control={<Switch checked={pauseMedia} onChange={() => void togglePauseMedia()} labelledBy="pause-media-label" noAnimation={!animate} hidden={!ready} />}
         />
       </SettingsGroup>
 

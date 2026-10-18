@@ -83,6 +83,7 @@ import {
 import { getLocale, t } from '@/i18n'
 import { describeProviderError } from '@/lib/errorMessages'
 import { cleanActiveMicLabel, describeMicSource, micSourceChanged } from './micSourceReminder'
+import { SystemOutputQuieter } from './outputQuieting'
 import {
   CONTEXT_SELECTION_EDIT_PROMPT,
   CONTEXT_SELECTION_EDIT_PROMPT_SETTING_KEY,
@@ -262,10 +263,8 @@ export class RecorderOrchestrator {
   private lastMicSourceIdentity: string | null = null
   /** 本次录音实际打开的麦克风：真实名字 + 是否虚拟设备（null = 判断不了）。每次开录重置。 */
   private activeMic: { label: string; isVirtual: boolean | null } | null = null
-  /** 标记本次录音是否已施加系统静音，用于配对恢复。 */
-  private systemMuteApplied = false
-  /** 延迟静音定时器（等提示音播完再静音）。 */
-  private systemMuteTimerId: ReturnType<typeof setTimeout> | null = null
+  /** 录音期间静音系统输出 / 暂停正在播放的媒体（防外放被麦克风回采）。两个开关默认都关。 */
+  private readonly outputQuieter = new SystemOutputQuieter(() => this.state === 'recording')
   private clientRuntimeInfo: ClientRuntimeInfo | null = null
   /** 客户端运行时信息是否已成功采集一次。它是进程内静态元数据（区域/内存/主机名等），
    *  只需启动时取一次，不该挂在每次改设置都触发的刷新热路径上。失败时保持 false 以便重试。 */
@@ -426,45 +425,6 @@ export class RecorderOrchestrator {
       this.activeRunId = 0
       this.run.processingCancelable = false
     }
-  }
-
-  /** 若已开启「录音时静音系统声音」，在就绪提示音播放之后再静音系统输出。
-   *  延迟略长于提示音时长（~150ms），避免把提示音也一起静掉。 */
-  private scheduleSystemMuteIfEnabled() {
-    if (!this.settings.muteSystemAudio) return
-    this.clearSystemMuteTimer()
-    this.systemMuteTimerId = setTimeout(() => {
-      this.systemMuteTimerId = null
-      // 若此时已不在录音（短按等），不再静音，避免残留
-      if (this.state !== 'recording') return
-      this.applySystemMute()
-    }, 250)
-  }
-
-  private applySystemMute() {
-    if (this.systemMuteApplied) return
-    this.systemMuteApplied = true
-    void bridge.muteSystemOutput().catch((e) => {
-      this.systemMuteApplied = false
-      addRuntimeEvent('warn', 'recorder', 'Failed to mute system audio', { error: String(e) })
-    })
-  }
-
-  private clearSystemMuteTimer() {
-    if (this.systemMuteTimerId) {
-      clearTimeout(this.systemMuteTimerId)
-      this.systemMuteTimerId = null
-    }
-  }
-
-  /** 恢复系统输出到静音前的状态，并清除挂起的静音定时器。 */
-  private restoreSystemMuteIfNeeded() {
-    this.clearSystemMuteTimer()
-    if (!this.systemMuteApplied) return
-    this.systemMuteApplied = false
-    void bridge.restoreSystemOutput().catch((e) => {
-      addRuntimeEvent('warn', 'recorder', 'Failed to restore system audio', { error: String(e) })
-    })
   }
 
   /** 未就绪时的简短提示文案（按当前工作模式区分）。 */
@@ -786,6 +746,7 @@ export class RecorderOrchestrator {
     const [
       micId,
       muteSystemAudio,
+      pauseMedia,
       protectClipboard,
       presets,
       activePresetId,
@@ -802,6 +763,7 @@ export class RecorderOrchestrator {
     ] = await Promise.all([
       getSetting('selectedMic', ''),
       getSetting('muteSystemAudioWhileRecording', false),
+      getSetting('pauseMediaWhileRecording', false),
       getSetting('protectClipboard', true),
       getPromptPresets(),
       getActivePresetId(),
@@ -822,6 +784,7 @@ export class RecorderOrchestrator {
       noiseSuppression: Boolean(noiseSuppression),
       micId: String(micId || ''),
       muteSystemAudio: Boolean(muteSystemAudio),
+      pauseMedia: Boolean(pauseMedia),
       protectClipboard: Boolean(protectClipboard),
       injectHotwords: Boolean(injectHotwords),
       presets,
@@ -841,6 +804,10 @@ export class RecorderOrchestrator {
       // 读不回就沿用上一份：两个功能默认关，读失败不该连带口述输入一起用不了
       addRuntimeEvent('warn', 'recorder', 'Could not load translate/ask settings', { error: String(error) })
     }
+    this.outputQuieter.updateSettings({
+      muteSystemAudio: this.settings.muteSystemAudio,
+      pauseMedia: this.settings.pauseMedia,
+    })
     await this.overlayService.refreshSettings()
 
     // 热词 / 服务器语言彼此独立，并行加载而非依次 await，减少本函数的总耗时
@@ -995,8 +962,8 @@ export class RecorderOrchestrator {
     })
     this.listeningRunId = runId
     this.overlayService.startListeningTicker(runId)
-    // 就绪提示音刚触发，稍后再静音系统输出（避免把提示音一起静掉）
-    this.scheduleSystemMuteIfEnabled()
+    // 就绪提示音刚触发，稍后再静音系统输出 / 暂停媒体（避免把提示音一起静掉）
+    this.outputQuieter.schedule()
   }
 
   private clearListeningStartWait() {
@@ -1038,8 +1005,8 @@ export class RecorderOrchestrator {
     this.overlayService.resetWarnings()
     this.overlayService.resetStreamingText()
     this.overlayService.setModeLabel('')
-    // 安全网：若仍处于我们施加的系统静音中，确保恢复
-    this.restoreSystemMuteIfNeeded()
+    // 安全网：若仍处于我们施加的系统静音 / 媒体暂停中，确保恢复
+    this.outputQuieter.restore()
     this.startRecordingLock = false
     this.run.pendingStopWhileStarting = false
     this.handsFreeMode = false
@@ -1094,7 +1061,7 @@ export class RecorderOrchestrator {
     this.run.finalHandledInCurrentRun = true
     this.run.processingCancelable = false
     this.overlayService.stopListeningTicker()
-    this.restoreSystemMuteIfNeeded()
+    this.outputQuieter.restore()
     this.run.recordedChunks = []
     this.finishRun(canceledRunId)
     this.provider.cancel()
@@ -1397,7 +1364,7 @@ export class RecorderOrchestrator {
         if (failedWhileRecording) {
           this.overlayService.stopListeningTicker()
           void stopCapture().catch(() => { })
-          this.restoreSystemMuteIfNeeded()
+          this.outputQuieter.restore()
           this.transition('processing')
         }
 
@@ -1599,7 +1566,7 @@ export class RecorderOrchestrator {
       })
       this.startRecordingLock = false
       this.run.pendingStopWhileStarting = false
-      this.restoreSystemMuteIfNeeded()
+      this.outputQuieter.restore()
       if (runId !== 0) {
         this.finishRun(runId)
         this.provider.cancel()
@@ -2060,7 +2027,7 @@ export class RecorderOrchestrator {
         runId,
         this.micLevel.nextProbeSequence(),
       )
-      // 系统静音跟着就绪提示音走，在 beginListening 里排
+      // 系统静音 / 媒体暂停跟着就绪提示音走，在 beginListening 里排
       armHandsFreeTimer()
 
       // Check if PTT up arrived while we were initializing
@@ -2083,8 +2050,8 @@ export class RecorderOrchestrator {
       }
       this.startRecordingLock = false
       this.run.pendingStopWhileStarting = false
-      // 录音启动失败也要恢复系统输出，避免系统一直静音
-      this.restoreSystemMuteIfNeeded()
+      // 录音启动失败也要恢复系统输出与媒体，避免系统一直静音 / 暂停
+      this.outputQuieter.restore()
       addRuntimeEvent('error', 'recorder', 'Failed to start recording', { error: String(error) })
       try { await stopCapture() } catch { /* ignore */ }
       this.finishRun(runId)
@@ -2133,8 +2100,8 @@ export class RecorderOrchestrator {
     // stopCapture 等待期间用户可能按 Esc 使 run 失效；此时绝不能继续 provider.stop。
     if (this.state !== 'recording' || !this.isRunCurrent(runId)) return
 
-    // 采集已停止，恢复系统输出到静音前的状态
-    this.restoreSystemMuteIfNeeded()
+    // 采集已停止：先恢复系统输出到静音前的状态，再恢复被暂停的媒体（不等识别结果）
+    this.outputQuieter.restore()
 
     const audioDur = this.getAudioDurationSec()
     const pttHoldMs = elapsedSecFromPerf(this.run.recordStartPerf) * 1000

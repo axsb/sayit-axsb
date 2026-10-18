@@ -3,6 +3,7 @@ pub mod audio_mute;
 pub mod backup;
 pub mod diagnostics;
 pub mod export;
+pub mod media_pause;
 pub mod paste;
 pub mod permissions;
 pub mod shortcuts;

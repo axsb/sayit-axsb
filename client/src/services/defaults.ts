@@ -58,6 +58,9 @@ export const DEFAULTS: Record<string, unknown> = {
   // ── 麦克风 ──
   selectedMic: '', // 设备 ID，空字符串 = 系统默认
   muteSystemAudioWhileRecording: false, // 按住说话期间静音系统其他声音（防外放被麦克风回采）。默认关闭
+  // 录音期间暂停正在播放的媒体（Windows SMTC），结束后只恢复被暂停的。与静音同开时，
+  // 暂停后仍有声音才保持静音。默认关闭
+  pauseMediaWhileRecording: false,
   // 浏览器降噪。默认开（底噪大的机器需要）；降噪按"人听得舒服"优化，
   // 可能削掉 ASR 要的细节，麦克风环境干净时可以关掉对比准确度。
   micNoiseSuppression: true,
