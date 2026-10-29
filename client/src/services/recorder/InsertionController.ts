@@ -10,6 +10,36 @@ export type InsertionOutcome =
 
 const STALE: InsertionOutcome = { kind: 'stale' }
 
+/**
+ * 录音开始时的探测什么都没认出来（gate=no_signal）时，粘贴前对同一个窗口最多再探测几次、间隔多久。
+ *
+ * 为什么要再看一眼：Chromium / Electron 应用（Claude、ChatGPT、WhatsApp 桌面版）要等有人通过
+ * UI Automation 询问，才把无障碍树建出来。f38268d 去掉了每次焦点切换时的 UIA 采集之后，按下热键
+ * 那一刻常常就是这个应用很久以来头一次被询问 —— 只拿到顶层窗口（Pane、不可聚焦），四层判据全部
+ * 落空，光标明明在输入框里也弹兜底卡片。树是异步建好的，到粘贴时（录音加识别已过去好几秒）再问一次，
+ * 通常就能看到输入框。真实日志：0.2.3 之后 307 次口述里有 10 次如此，多在闲置或切换应用之后；
+ * 同一应用的下一次口述 9 次都正常认出了 Edit。
+ *
+ * 代价只落在原本就要弹卡片的路径上：最坏多 3 次探测和 2 × 150ms。
+ */
+export const REPROBE_ATTEMPTS = 3
+export const REPROBE_INTERVAL_MS = 150
+
+/** 再探测的经过，挂在插字的三条结论事件上写进日志（不另起一条事件，理由见 debugLog.ts 的 RECORDER_KEY_EVENT）。 */
+interface ReprobeSummary {
+  attempts: number
+  /** 最后一次再探测的结论层 */
+  gate?: string
+  sameWindow: boolean
+  rescued: boolean
+}
+
+interface ReprobeResult {
+  /** 认出可编辑时的新快照，粘贴用它（焦点以此刻为准）；没认出时为 null */
+  probe: ProbeResult | null
+  summary: ReprobeSummary
+}
+
 export interface InsertionOptions {
   runId: number
   /** 录音开始时拍的目标窗口快照；没有才现查（现查拿到的可能已经是别的窗口）。 */
@@ -36,7 +66,7 @@ export class InsertionController {
     const { runId } = opts
     // 始终使用本次 final 携带的 probe 快照，不能读取可能已被下一次录音覆盖的实例字段。
     const capturedProbe = opts.probeResult
-    const probe = capturedProbe ?? await this.paste.getProbeResult()
+    let probe = capturedProbe ?? await this.paste.getProbeResult()
     if (!opts.isCurrent()) return STALE
 
     const usedCapturedProbe = capturedProbe !== null
@@ -80,6 +110,16 @@ export class InsertionController {
       })
     }
 
+    let reprobe: ReprobeSummary | undefined
+    if (!probe.editable) {
+      const result = await this.reprobeSameWindow(probe, opts.isCurrent)
+      if (result === 'stale') return STALE
+      if (result) {
+        reprobe = result.summary
+        if (result.probe) probe = result.probe
+      }
+    }
+
     if (!probe.editable) {
       // 目标不可编辑时只展示主动操作卡片，不提前改写用户剪贴板。
       addRuntimeEvent('info', 'recorder', 'Target is not editable; showing fallback card', {
@@ -90,6 +130,7 @@ export class InsertionController {
         gate: probe.gate,
         isCurrentAppProcess: probe.isCurrentAppProcess,
         detail: probe.detail,
+        reprobe,
       })
       if (!opts.isCurrent()) return STALE
       return { kind: 'fallback', reason: 'not_editable' }
@@ -113,6 +154,7 @@ export class InsertionController {
         strategy: result.strategy,
         gate: probe.gate,
         detail: result.detail,
+        reprobe,
         finalToPasteDoneMs: opts.finalReceivedAt > 0 ? Date.now() - opts.finalReceivedAt : undefined,
         pasteExecMs,
       })
@@ -128,6 +170,8 @@ export class InsertionController {
         gate: probe.gate,
         detail: result.detail,
         attempts: result.attempts,
+        // 有这个字段就说明录音开始时没认出输入框，是粘贴前的再探测救回来的。
+        reprobe,
         finalToPasteDoneMs: opts.finalReceivedAt > 0 ? Date.now() - opts.finalReceivedAt : undefined,
         pasteExecMs,
       })
@@ -144,9 +188,50 @@ export class InsertionController {
       gate: probe.gate,
       detail: result.detail,
       attempts: result.attempts,
+      reprobe,
       finalToPasteDoneMs: opts.finalReceivedAt > 0 ? Date.now() - opts.finalReceivedAt : undefined,
       pasteExecMs: Date.now() - pasteStartedAt,
     })
     return { kind: 'fallback', reason: result.reason || 'paste_failed' }
+  }
+
+  /**
+   * 第一次探测落空时，粘贴前对同一个窗口再探测几次（次数和理由见 REPROBE_ATTEMPTS）。
+   * 返回 null 表示不适用，'stale' 表示这一代中途失效。
+   *
+   * 只认 no_signal：只读、桌面图标列表这类是判据明确给出的拒绝，不该被推翻。
+   * 录音开始时就没有前台窗口的，也不在这里补救。
+   * 前台已经换成别的窗口就立刻停 —— 文字不能落进用户没选的地方，那种情况照旧弹卡片。
+   */
+  private async reprobeSameWindow(
+    first: ProbeResult,
+    isCurrent: () => boolean,
+  ): Promise<ReprobeResult | null | 'stale'> {
+    if (first.gate !== 'no_signal' || !first.hwnd || first.hwnd === '0') return null
+
+    let last: ProbeResult | null = null
+    for (let attempt = 1; attempt <= REPROBE_ATTEMPTS; attempt++) {
+      if (attempt > 1) {
+        await new Promise(resolve => setTimeout(resolve, REPROBE_INTERVAL_MS))
+        if (!isCurrent()) return 'stale'
+      }
+      const probe = await this.paste.getProbeResult()
+      if (!isCurrent()) return 'stale'
+
+      const sameWindow = probe.hwnd === first.hwnd
+      if (!sameWindow || probe.editable) {
+        const rescued = sameWindow && probe.editable
+        return {
+          probe: rescued ? probe : null,
+          summary: { attempts: attempt, gate: probe.gate, sameWindow, rescued },
+        }
+      }
+      last = probe
+    }
+
+    return {
+      probe: null,
+      summary: { attempts: REPROBE_ATTEMPTS, gate: last?.gate, sameWindow: true, rescued: false },
+    }
   }
 }
