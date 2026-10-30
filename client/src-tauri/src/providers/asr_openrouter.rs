@@ -24,6 +24,17 @@
 // `python dev-scripts/probe_new_asr_providers.py --target openrouter --list-models`
 // （它打的是 /api/v1/models?output_modalities=transcription）。
 //
+// ── 热词：只有 mai-transcribe 有位置 ──
+// 顶层参数表里没有热词字段，但 `provider.options.<provider slug>` 会转给承载这次
+// 请求的那一家（文档「Provider-Specific Options」）。`microsoft/mai-transcribe-*`
+// 在 OpenRouter 上只由 Azure 承载，而 Azure 的 MAI-Transcribe 有
+// `phraseList.phrases`（keyword biasing，文档原话是「提示，不是强制输出」），
+// 所以热词放 `provider.options.azure.phraseList.phrases`。其余模型仍然无处可放。
+// 实测（2026-10-30，mai-transcribe-2 与 1.5）：带这个字段返回 200，100 条也收；
+// phrases 故意传成字符串时回 400 —— 说明字段确实被转发到了 Azure，不是被静默丢掉。
+// 结果确实受影响，但不会被强行改写：测试句里的「React」变成了「react」，
+// 没有变成词表里那个同音的另一种拼写。
+//
 // ── 未经真实接口验证 ──
 // 照官方文档实现，没有 OpenRouter key。用
 // `python dev-scripts/probe_new_asr_providers.py --target openrouter` 打一次真接口。
@@ -47,6 +58,20 @@ const AUDIO_FORMAT: &str = "wav";
 /// 它们与鉴权、计费、路由都无关，去掉也一样能用。
 const REFERER: &str = "https://sayitapp.site";
 const TITLE: &str = "SayIt";
+
+/// 有热词位置的模型，理由见文件头「热词」那一段。
+const PHRASE_LIST_MODEL_PREFIX: &str = "microsoft/mai-transcribe-";
+
+/// 最多发送多少条热词。**客户端保护，不是服务端限制**：1.5 的 model card 写的是
+/// 200 个 keyword，2 没给数字。取 100 与千问 / OpenAI / Gemini 三家一致，理由也
+/// 一样 —— 词表是提示，给太多会稀释每一个的作用。声明处是 `capabilities.rs::client_cap`。
+const PHRASE_LIMIT: usize = 100;
+
+/// 给 `capabilities.rs` 的测试用，理由同 asr_gemini::hotword_limit_for_docs。
+#[cfg(test)]
+pub fn phrase_limit_for_docs() -> usize {
+    PHRASE_LIMIT
+}
 
 /// 将 16kHz 单声道 16-bit PCM 封装为 WAV 容器。
 ///
@@ -72,14 +97,41 @@ fn pcm_to_wav(pcm: &[u8], sr: u32) -> Vec<u8> {
 }
 
 fn resolve_model(config: &AsrProviderConfig) -> String {
-    config
-        .extra
+    model_from_extra(&config.extra)
+}
+
+fn model_from_extra(extra: &serde_json::Value) -> String {
+    extra
         .get("model")
         .and_then(|v| v.as_str())
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .unwrap_or(DEFAULT_MODEL)
         .to_string()
+}
+
+fn model_takes_phrase_list(model: &str) -> bool {
+    model.starts_with(PHRASE_LIST_MODEL_PREFIX)
+}
+
+/// 这份配置发不发热词。`capabilities.rs` 直接调这一个函数：「发不发」和
+/// 「界面上说发不发」必须是同一个判断，各写一份就会漂移（issue #67 就是这么来的）。
+/// 模型的解析和真实转写走同一条（空着就是 DEFAULT_MODEL）。
+pub fn config_takes_phrase_list(extra: &serde_json::Value) -> bool {
+    model_takes_phrase_list(&model_from_extra(extra))
+}
+
+/// 去空、去重（不分大小写）、截到 PHRASE_LIMIT。
+fn build_phrases(hotwords: &[String]) -> Vec<String> {
+    let mut seen = std::collections::HashSet::new();
+    hotwords
+        .iter()
+        .map(|w| w.trim())
+        .filter(|w| !w.is_empty())
+        .filter(|w| seen.insert(w.to_lowercase()))
+        .take(PHRASE_LIMIT)
+        .map(|w| w.to_string())
+        .collect()
 }
 
 /// 识别语言：设置里存的是 auto|zh|en|…，auto 必须**整个省略 language 字段**。
@@ -99,10 +151,12 @@ fn resolve_language(config: &AsrProviderConfig) -> Option<String> {
     }
 }
 
+/// `phrases` 只对 mai-transcribe 非空，由调用方按 `model_takes_phrase_list` 决定。
 fn build_body(
     model: &str,
     wav_b64: String,
     language: Option<&str>,
+    phrases: &[String],
 ) -> serde_json::Value {
     let mut body = serde_json::json!({
         "model": model,
@@ -116,6 +170,12 @@ fn build_body(
     });
     if let Some(lang) = language {
         body["language"] = serde_json::json!(lang);
+    }
+    if !phrases.is_empty() {
+        // OpenRouter 只转发承载这次请求那一家的 options，键是 provider slug
+        body["provider"] = serde_json::json!({
+            "options": { "azure": { "phraseList": { "phrases": phrases } } }
+        });
     }
     body
 }
@@ -171,18 +231,6 @@ pub async fn transcribe(
     config: &AsrProviderConfig,
     hotwords: &[String],
 ) -> Result<AsrResult, String> {
-    // OpenRouter 这条路没有任何地方能放热词：原生 JSON 的参数表里没有 prompt，
-    // 它也接受的那套 multipart 里 prompt 是「收下后忽略」（见文件头）。
-    // 所以 capabilities.rs 把它记作 ProtocolHasNoSlot —— 和「我们没接」是两件事。
-    // 留痕理由同 asr_groq.rs。
-    if !hotwords.is_empty() {
-        diag::log(
-            SCOPE,
-            "hotwords_ignored",
-            &format!("count={} reason=protocol_has_no_slot", hotwords.len()),
-        );
-    }
-
     if config.api_key.trim().is_empty() {
         return Err(diag::fail_code(
             SCOPE,
@@ -211,6 +259,36 @@ pub async fn transcribe(
     let audio_sec = pcm.len() as f64 / (sample_rate.max(1) as f64 * 2.0);
     let model = resolve_model(config);
     let language = resolve_language(config);
+    // 热词只有 mai-transcribe 有位置（见文件头）。其余模型没有任何地方能放：原生 JSON
+    // 的参数表里没有 prompt，multipart 里 prompt 是「收下后忽略」，所以
+    // capabilities.rs 把它们记作 ProtocolHasNoSlot —— 和「我们没接」是两件事。
+    // 两种情况都留痕，理由同 asr_groq.rs。
+    let phrases = if model_takes_phrase_list(&model) {
+        build_phrases(hotwords)
+    } else {
+        Vec::new()
+    };
+    if !phrases.is_empty() {
+        diag::log(
+            SCOPE,
+            "hotwords_sent",
+            &format!(
+                "count={} of={} field=provider.options.azure.phraseList",
+                phrases.len(),
+                hotwords.len()
+            ),
+        );
+    } else if !hotwords.is_empty() {
+        diag::log(
+            SCOPE,
+            "hotwords_ignored",
+            &format!(
+                "count={} reason=protocol_has_no_slot model={}",
+                hotwords.len(),
+                model
+            ),
+        );
+    }
     let wav = pcm_to_wav(&pcm, sample_rate);
     let wav_b64 = base64::Engine::encode(&base64::engine::general_purpose::STANDARD, &wav);
 
@@ -237,7 +315,7 @@ pub async fn transcribe(
         )
         .header("HTTP-Referer", REFERER)
         .header("X-Title", TITLE)
-        .json(&build_body(&model, wav_b64, language.as_deref()))
+        .json(&build_body(&model, wav_b64, language.as_deref(), &phrases))
         // 上游对每个请求有 60s 超时，我们留够余量再加上传时间
         .timeout(std::time::Duration::from_secs(120))
         .send()
@@ -328,7 +406,7 @@ pub async fn test_connection(config: &AsrProviderConfig) -> TestResult {
         )
         .header("HTTP-Referer", REFERER)
         .header("X-Title", TITLE)
-        .json(&build_body(&model, wav_b64, None))
+        .json(&build_body(&model, wav_b64, None, &[]))
         .timeout(std::time::Duration::from_secs(30))
         .send()
         .await;
@@ -408,7 +486,7 @@ mod tests {
     /// 不是 OpenAI 那种 multipart 的 file 字段。
     #[test]
     fn body_matches_the_documented_shape() {
-        let body = build_body(DEFAULT_MODEL, "QUJD".to_string(), None);
+        let body = build_body(DEFAULT_MODEL, "QUJD".to_string(), None, &[]);
         assert_eq!(body["model"], DEFAULT_MODEL);
         assert_eq!(body["input_audio"]["data"], "QUJD");
         assert_eq!(body["input_audio"]["format"], "wav");
@@ -417,6 +495,49 @@ mod tests {
         assert_eq!(body["response_format"], "json");
         // auto 时绝不能出现 language 字段
         assert!(body.get("language").is_none());
+        // 没有热词就不带 provider：那里只该放「真有东西要转发」的 options
+        assert!(body.get("provider").is_none());
+    }
+
+    /// 热词的位置是 Azure 自己的字段名和形状，套在 provider.options.azure 下。
+    #[test]
+    fn phrases_go_into_the_azure_phrase_list() {
+        let phrases = vec!["SayIt".to_string(), "Kiro".to_string()];
+        let body = build_body("microsoft/mai-transcribe-2", "x".to_string(), None, &phrases);
+        assert_eq!(
+            body["provider"]["options"]["azure"]["phraseList"]["phrases"],
+            serde_json::json!(["SayIt", "Kiro"])
+        );
+        // 其余字段不受影响
+        assert_eq!(body["response_format"], "json");
+        assert!(body.get("prompt").is_none());
+    }
+
+    /// 只有 mai-transcribe 有热词位置；判断跟着真实转写的模型解析走（空着 = 默认模型）。
+    #[test]
+    fn only_mai_transcribe_takes_a_phrase_list() {
+        assert!(model_takes_phrase_list("microsoft/mai-transcribe-2"));
+        assert!(model_takes_phrase_list("microsoft/mai-transcribe-1.5"));
+        assert!(!model_takes_phrase_list(DEFAULT_MODEL));
+        assert!(!model_takes_phrase_list("openai/whisper-1"));
+
+        assert!(!config_takes_phrase_list(&serde_json::json!({})));
+        assert!(!config_takes_phrase_list(&serde_json::Value::Null));
+        assert!(config_takes_phrase_list(
+            &serde_json::json!({ "model": " microsoft/mai-transcribe-2 " })
+        ));
+    }
+
+    #[test]
+    fn phrases_are_trimmed_deduplicated_and_capped() {
+        let words: Vec<String> = ["  SayIt ", "", "sayit", "Kiro"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+        assert_eq!(build_phrases(&words), vec!["SayIt", "Kiro"]);
+
+        let many: Vec<String> = (0..PHRASE_LIMIT + 50).map(|i| format!("w{}", i)).collect();
+        assert_eq!(build_phrases(&many).len(), PHRASE_LIMIT);
     }
 
     #[test]
@@ -430,7 +551,7 @@ mod tests {
             resolve_language(&config(serde_json::json!({ "language": "zh" }))),
             Some("zh".to_string())
         );
-        let body = build_body(DEFAULT_MODEL, "x".to_string(), Some("ja"));
+        let body = build_body(DEFAULT_MODEL, "x".to_string(), Some("ja"), &[]);
         assert_eq!(body["language"], "ja");
     }
 
