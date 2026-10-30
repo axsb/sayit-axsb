@@ -176,6 +176,10 @@ const OPENAI_KEYWORD_CAP: usize = 100;
 const GEMINI_PROMPT_CAP: usize = 100;
 /// xAI 的 keyterm 上限（文档：最多 100 条、每条不超过 50 个字符），两条路径相同。
 const XAI_KEYTERM_CAP: usize = 100;
+/// OpenRouter 的 mai-transcribe 走 Azure 的 phraseList，客户端截到 100 条
+/// （`asr_openrouter.rs::build_phrases` 的 `.take(PHRASE_LIMIT)`）。
+/// 服务端那边 1.5 的 model card 写的是 200，2 没给数字 —— 这里同样只是 SayIt 自己的上限。
+const OPENROUTER_PHRASE_CAP: usize = 100;
 
 /// 一次性路径（`registry.rs::cloud_transcribe`）上的热词行为。
 ///
@@ -215,11 +219,19 @@ fn buffered_delivery(provider: &str, extra: &Value) -> HotwordDelivery {
         // openai_live_transcribe 关掉实时字幕时走 asr_groq 的文件端点（模型换成
         // gpt-transcribe，见 asr_groq.rs 的 OPENAI_FILE_FALLBACK），所以和上面同档。
         "openai_live_transcribe" => HotwordDelivery::NotWiredUp,
-        // asr_openrouter：文件头写明它的两种形态都没有 prompt 通道
-        //（multipart 那条「接受后忽略」，原生 JSON 的参数表里也没有）。
-        // 依据是官方文档 + `build_body` 里确实没有可用字段；**这家整体没有真接口验证过**
-        // （见 asr_openrouter.rs 文件头「未经真实接口验证」，我们没有 OpenRouter key）。
-        "openrouter_transcribe" => HotwordDelivery::ProtocolHasNoSlot,
+        // asr_openrouter：**按模型分档**。mai-transcribe（OpenRouter 上只由 Azure 承载）
+        // 把热词放进 provider.options.azure.phraseList.phrases，2026-10-30 打真接口验证过
+        // （见 asr_openrouter.rs 文件头「热词」那一段）。其余模型两种形态都没有 prompt
+        // 通道（multipart 那条「接受后忽略」，原生 JSON 的参数表里也没有）。
+        // 判断直接调那边构造请求用的同一个函数：「发不发」和「界面说发不发」不能各写一份。
+        // extra 里没有 model（对照表）时按默认模型回答，和真实转写的回落一致。
+        "openrouter_transcribe" => {
+            if super::asr_openrouter::config_takes_phrase_list(extra) {
+                HotwordDelivery::Vocabulary
+            } else {
+                HotwordDelivery::ProtocolHasNoSlot
+            }
+        }
         // asr_xai::transcribe → 重复的 `keyterm` 表单字段（专门的热词偏置字段）。
         // 和 openrouter 一样**没有真接口验证过**（没有 xAI key）。
         "xai_stt" => HotwordDelivery::Vocabulary,
@@ -291,14 +303,17 @@ fn client_cap(provider: &str, path_delivery: HotwordDelivery) -> Option<usize> {
         // ProtocolHasNoSlot，上面的 reaches_asr 守卫会自己把上限挡掉。
         "gemini_transcribe" | "gemini_live_transcribe" => Some(GEMINI_PROMPT_CAP),
         "xai_stt" => Some(XAI_KEYTERM_CAP),
+        // 只有 mai-transcribe 那档是 Vocabulary；其余模型被上面的 reaches_asr 守卫挡掉。
+        "openrouter_transcribe" => Some(OPENROUTER_PHRASE_CAP),
         _ => None,
     }
 }
 
 /// 这份配置在两条路径上分别怎么对待热词。
 ///
-/// `extra` 目前只用到 `protocol`（「OpenAI 兼容」那张卡）。签名收整个 Value 是留给
-/// 以后的能力位 —— 语种码粒度、标点自带与否都会依赖配置，见 pitfalls #17。
+/// `extra` 目前用到 `protocol`（「OpenAI 兼容」那张卡）和 `model`（OpenRouter，
+/// 热词位置取决于模型）。签名收整个 Value 也是留给以后的能力位 —— 语种码粒度、
+/// 标点自带与否都会依赖配置，见 pitfalls #17。
 pub fn hotword_capability(provider: &str, extra: &Value) -> AsrHotwordCapability {
     let buffered = buffered_delivery(provider, extra);
     let declared_streaming = streaming_delivery(provider);
@@ -342,6 +357,8 @@ pub fn asr_hotword_capability(provider: String, extra: Option<Value>) -> AsrHotw
 /// ⚠️ `openai_compat` 在这里必然是 `UndecidedProtocol` —— 对照表没有具体配置，
 /// 而它的答案取决于探测出的协议。这是正确的：通用参考表就该说"取决于协议"，
 /// 用户当前那份配置的准话由 `asr_hotword_capability` 带 extra 查。
+/// `openrouter_transcribe` 同理：表里是默认模型的答案（不发），选了 mai-transcribe
+/// 的那份配置会查到 Vocabulary。
 #[tauri::command]
 pub fn asr_hotword_capability_matrix() -> std::collections::HashMap<String, AsrHotwordCapability> {
     ALL_ASR_PROVIDERS
@@ -447,7 +464,7 @@ mod tests {
     /// 「协议没位置」和「我们没接」不能混：前者回答"将来能不能接"是不能，后者是能。
     #[test]
     fn a_missing_protocol_slot_is_distinct_from_an_unwired_one() {
-        // OpenRouter 两种形态都没有 prompt 通道
+        // OpenRouter 默认模型：两种形态都没有 prompt 通道
         assert_eq!(
             cap("openrouter_transcribe").buffered,
             HotwordDelivery::ProtocolHasNoSlot,
@@ -501,6 +518,33 @@ mod tests {
         // 不进请求的那几家不该显示上限（"最多发 100 条"对一条都不发的路径是误导）
         assert_eq!(cap("groq_whisper").buffered_client_cap, None);
         assert_eq!(cap("openrouter_transcribe").buffered_client_cap, None);
+    }
+
+    /// OpenRouter 的热词档位跟着**模型**走，不是跟着 provider。
+    ///
+    /// 同一张 OpenRouter 卡，选 mai-transcribe 时热词进了请求（Azure phraseList），
+    /// 换成 gpt-transcribe / whisper 就一条都不发。只按 provider 给一个答案，
+    /// 两种选法里必有一种被说错 —— 和 live 两家按路径相反是同一类问题。
+    #[test]
+    fn openrouter_follows_the_selected_model() {
+        for model in ["microsoft/mai-transcribe-2", "microsoft/mai-transcribe-1.5"] {
+            let c = hotword_capability("openrouter_transcribe", &json!({ "model": model }));
+            assert_eq!(c.buffered, HotwordDelivery::Vocabulary, "{}", model);
+            assert!(!c.has_streaming_path, "{}", model);
+            assert_eq!(c.streaming, c.buffered, "{}", model);
+            assert_eq!(c.buffered_client_cap, Some(100), "{}", model);
+            assert_eq!(c.streaming_client_cap, c.buffered_client_cap, "{}", model);
+        }
+        for model in ["openai/gpt-transcribe", "openai/whisper-1"] {
+            let c = hotword_capability("openrouter_transcribe", &json!({ "model": model }));
+            assert_eq!(c.buffered, HotwordDelivery::ProtocolHasNoSlot, "{}", model);
+            assert_eq!(c.buffered_client_cap, None, "{}", model);
+        }
+        // 没选模型 = 默认模型（gpt-transcribe），和真实转写的回落一致
+        assert_eq!(
+            hotword_capability("openrouter_transcribe", &json!({})).buffered,
+            HotwordDelivery::ProtocolHasNoSlot,
+        );
     }
 
     /// 上限必须跟着**路径**走，不能按 provider 给一个数。
@@ -586,6 +630,10 @@ mod tests {
             crate::providers::asr_gemini::hotword_limit_for_docs(),
         );
         assert_eq!(XAI_KEYTERM_CAP, crate::providers::asr_xai::KEYTERM_LIMIT);
+        assert_eq!(
+            OPENROUTER_PHRASE_CAP,
+            crate::providers::asr_openrouter::phrase_limit_for_docs(),
+        );
     }
 
     /// 这份清单和 `registry.rs::cloud_transcribe` 实际认识的 key 必须是同一个集合。
