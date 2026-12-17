@@ -449,6 +449,7 @@ export default function History() {
     const replacedLlm = await applyTextTransforms(baseText, { rawAsr })
 
     const meta = await buildReprocessMetadata(workMode, result)
+    const reprocessEmpty = !(result.llmText || result.asrText).trim()
 
     await updateHistoryRecord(record.id, {
       asrText: result.asrText,
@@ -456,7 +457,9 @@ export default function History() {
       asrMs: result.asrMs,
       llmMs: result.llmMs,
       charCount: (result.llmText || result.asrText).length,
-      isEmpty: !(result.llmText || result.asrText).trim(),
+      isEmpty: reprocessEmpty,
+      // 这次跑通了只是没出字：旧的失败原因（限流、额度）不能留着，否则列表仍显示「识别失败」。
+      ...(reprocessEmpty && { failReason: t('recorder.noTranscript'), failReasonCode: 'no_transcript' as const }),
       workMode,
       asrFallback: false,
       aiSource: meta.aiSource,
