@@ -1,3 +1,12 @@
+> [!NOTE]
+> **This is a modified personal fork of [crosswk/SayIt](https://github.com/crosswk/SayIt)**, maintained by
+> [axsb](https://github.com/axsb) since December 2026 and licensed under the same AGPL-3.0. It is not an official
+> release. Branch `plus` is the original plus one commit per change: DemonMartin's earlier
+> [SayIt-Plus](https://github.com/DemonMartin/SayIt-Plus) features, a hardened build (no built-in server, no update
+> check, no autostart on first run), re-probing the window before the "cannot paste" card, OpenRouter hotwords,
+> pausing media while recording, ASR fallback with retry, and a shortcut to paste the last transcript again.
+> See the commit list on `plus` for details and dates. Everything below is the original README.
+
 <div align="center">
 
 <img src="docs/images/readme/icon.png" width="80" height="80" alt="SayIt">
