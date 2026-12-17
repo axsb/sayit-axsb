@@ -1,7 +1,7 @@
 {
-  "fallback.localMemoryWarning": "A local backup loads a different model if recognition returns no text. Larger models can use more RAM, and switching models takes time. Only one ASR model stays loaded. A cloud service or server is recommended as a backup.",
+  "fallback.localMemoryWarning": "A local backup loads a different model if recognition fails or returns no text. Larger models can use more RAM, and switching models takes time. Only one ASR model stays loaded. A cloud service or server is recommended as a backup.",
   "fallback.mainUnavailable": "Choose an available main engine before recording.",
-  "fallback.description": "Try engines in order when recognition returns no text.",
+  "fallback.description": "Try engines in order when recognition fails or returns no text.",
   "fallback.title": "Recognition fallback",
   "fallback.on": "On",
   "fallback.off": "Off",

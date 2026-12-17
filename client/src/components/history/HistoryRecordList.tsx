@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Trash2, VolumeX, Star, Play, Pause, RotateCcw, Loader2, Download, Copy, X, FolderOpen, Pencil, ChevronDown, ChevronUp, SpellCheck } from 'lucide-react'
+import { Trash2, VolumeX, Star, Play, Pause, RotateCcw, Loader2, Download, Copy, X, FolderOpen, Pencil, ChevronDown, ChevronUp, SpellCheck, AlertCircle } from 'lucide-react'
 import { Tooltip } from '@/components/ui/tooltip'
 import { SuccessCheck } from '@/components/ui/success-check'
 import { Card, CardContent } from '@/components/ui/card'
-import { type HistoryRecord } from '@/services/store'
+import { type HistoryFailReasonCode, type HistoryRecord } from '@/services/store'
 import * as bridge from '@/services/bridge'
 import { pickVoiceDurationSec } from '@/services/timeModel'
 import { invoke } from '@tauri-apps/api/core'
@@ -42,6 +42,9 @@ interface HistoryRecordListProps {
   /** 搜索关键词：在正文与 ASR 原文里高亮命中处 */
   highlight?: string
 }
+
+/** 识别跑完了、只是没出字的成因；其余 failReasonCode 都是请求本身失败（额度、限流、断连、超时）。 */
+const NO_TEXT_REASONS: ReadonlySet<HistoryFailReasonCode> = new Set(['no_transcript', 'empty_after_processing'])
 
 function getDayLabel(ts: number): string {
   const now = new Date()
@@ -125,6 +128,8 @@ function HistoryItem({
 
   const text = record.llmText || record.asrText
   const isEmpty = record.isEmpty || (!text && record.charCount === 0)
+  const failed = isEmpty && Boolean(record.failReasonCode && !NO_TEXT_REASONS.has(record.failReasonCode))
+  const canReprocess = Boolean(record.audioFilePath && onReprocess)
   const voiceDurationSec = pickVoiceDurationSec({
     holdSec: record.durationSec,
     audioSec: record.audioDurationSec,
@@ -263,9 +268,38 @@ function HistoryItem({
                 <span className="mt-1 inline-block text-[11px] text-muted-foreground/50">{t('record.editHint')}</span>
               </div>
             ) : isEmpty ? (
-              <div className="flex items-center gap-2">
-                <VolumeX className="h-3.5 w-3.5 text-muted-foreground/40" />
-                <p className="text-sm italic text-muted-foreground/60">{t('record.noSpeech')}</p>
+              // 没出文本的记录：失败要一眼看得出来，「重新识别」直接放在行里，不用先展开详情。
+              <div>
+                <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                  {failed ? (
+                    <AlertCircle className="h-3.5 w-3.5 shrink-0 text-destructive" aria-hidden />
+                  ) : (
+                    <VolumeX className="h-3.5 w-3.5 text-muted-foreground/40" />
+                  )}
+                  <p className={failed ? 'text-sm font-medium text-destructive' : 'text-sm italic text-muted-foreground/60'}>
+                    {failed ? t('recorder.recognitionFailedTitle') : t('record.noSpeech')}
+                  </p>
+                  {canReprocess && (
+                    <button
+                      type="button"
+                      onClick={() => { void handleReprocess() }}
+                      disabled={reprocessing}
+                      className="inline-flex items-center gap-1 rounded border border-border px-1.5 py-0.5 text-xs text-foreground/80 transition-colors hover:bg-accent disabled:opacity-50"
+                    >
+                      {reprocessing ? (
+                        <Loader2 className="h-3 w-3 animate-spin" />
+                      ) : (
+                        <RotateCcw className="h-3 w-3" />
+                      )}
+                      {t('record.reprocess')}
+                    </button>
+                  )}
+                </div>
+                {failed && (
+                  <p className="mt-1 whitespace-pre-line break-words text-xs text-muted-foreground">
+                    {historyFailureReasonDisplay(record)}
+                  </p>
+                )}
               </div>
             ) : (
               <div
@@ -297,6 +331,12 @@ function HistoryItem({
                   }
                   return <p>{highlightText(text, highlight)}{editedMark}</p>
                 })()}
+              </div>
+            )}
+            {/* 放在折叠区外：失败记录的「重新识别」在行里，报错不能藏进收起的详情。 */}
+            {reprocessError && !reprocessing && (
+              <div role="alert" className="mt-1 text-xs text-destructive break-all">
+                {t('record.reprocessFailed', { reason: reprocessError })}
               </div>
             )}
           </div>
@@ -370,7 +410,7 @@ function HistoryItem({
               <div className="col-span-2 mt-2 grid grid-cols-subgrid gap-y-2 text-xs">
                 {/* 空结果的成因。折叠行只能显示「无有效声音」，真实原因（额度耗尽、
                     资源未开通、服务端断连、文本处理清空）放这里。老记录没有这个字段。 */}
-                {isEmpty && (record.failReasonCode || record.failReason) && (
+                {isEmpty && !failed && (record.failReasonCode || record.failReason) && (
                   <div className="col-span-2 text-muted-foreground">
                     <span className="font-medium">{t('record.reasonLabel')}</span>
                     <span className="whitespace-pre-line break-words">{historyFailureReasonDisplay(record)}</span>
@@ -474,7 +514,7 @@ function HistoryItem({
                         </button>
                       </Tooltip>
                     )}
-                    {record.audioFilePath && onReprocess && (
+                    {canReprocess && !isEmpty && (
                       <Tooltip content={t('record.reprocess')}>
                         <button
                           type="button"
@@ -508,11 +548,6 @@ function HistoryItem({
                 {downloadStatus === 'fail' && downloadPath && (
                   <div className="col-span-2 mt-1 text-xs text-destructive break-all">
                     {t('record.downloadFailed', { path: downloadPath })}
-                  </div>
-                )}
-                {reprocessError && !reprocessing && (
-                  <div role="alert" className="col-span-2 mt-1 text-xs text-destructive break-all">
-                    {t('record.reprocessFailed', { reason: reprocessError })}
                   </div>
                 )}
                 {/* 音频进度条 + 倍速 */}

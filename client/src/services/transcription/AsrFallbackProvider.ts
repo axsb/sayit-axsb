@@ -24,7 +24,11 @@ interface Run {
   asr?: ASRResult
 }
 
-/** Holds empty terminal events until the configured chain has finished. */
+function emptyResult(run: Run): FinalResult {
+  return { asrText: '', llmText: '', llmMs: 0, asrMs: run.asr?.asrMs ?? 0, durationSec: run.asr?.durationSec ?? 0 }
+}
+
+/** Holds empty or failed terminal events until the configured chain has finished. */
 export class AsrFallbackProvider implements TranscriptionProvider {
   private callbacks: TranscriptionCallbacks = {}
   private run: Run | null = null
@@ -57,25 +61,21 @@ export class AsrFallbackProvider implements TranscriptionProvider {
         if (run && !run.settling) void this.settle(run, result)
       },
       onError: (message) => {
-        if (this.run?.settling) return
-        if (this.run) this.run.failed = true
+        const run = this.run
+        if (run?.settling) return
+        // A failed request after stop (rate limit, quota, outage) gets the same chain as an empty result.
+        if (run?.stopped && !run.asr?.text.trim()) {
+          void this.settle(run, emptyResult(run), false, message)
+          return
+        }
+        if (run) run.failed = true
         callbacks.onError?.(message)
       },
       onDone: () => {
         const run = this.run
         if (!run || run.settling) return
         if (run.stopped && !run.failed && !run.asr?.text.trim()) {
-          void this.settle(
-            run,
-            {
-              asrText: '',
-              llmText: '',
-              llmMs: 0,
-              asrMs: run.asr?.asrMs ?? 0,
-              durationSec: run.asr?.durationSec ?? 0,
-            },
-            true,
-          )
+          void this.settle(run, emptyResult(run), true)
         } else {
           this.run = null
           callbacks.onDone?.()
@@ -141,7 +141,7 @@ export class AsrFallbackProvider implements TranscriptionProvider {
     this.primary.disconnect()
   }
 
-  private async settle(run: Run, original: FinalResult, doneOnly = false): Promise<void> {
+  private async settle(run: Run, original: FinalResult, doneOnly = false, primaryError?: string): Promise<void> {
     run.settling = true
     const isCurrent = () => this.run === run
     let result: FinalResult | null
@@ -180,11 +180,17 @@ export class AsrFallbackProvider implements TranscriptionProvider {
           }))
         },
         onAttempt: (stepId) => {
-          addRuntimeEvent('info', 'asr_fallback', 'Empty recognition; trying next engine', {
-            runId: run.options.runId,
-            primaryMode: this.mode,
-            stepId,
-          })
+          addRuntimeEvent(
+            'info',
+            'asr_fallback',
+            primaryError ? 'Recognition failed; trying next engine' : 'Empty recognition; trying next engine',
+            {
+              runId: run.options.runId,
+              primaryMode: this.mode,
+              stepId,
+              ...(primaryError && { error: primaryError }),
+            },
+          )
         },
         onError: (stepId, error) => {
           lastError = error
@@ -200,7 +206,7 @@ export class AsrFallbackProvider implements TranscriptionProvider {
           })
         },
       })
-      if (result === original && lastError) throw lastError
+      if (result === original && lastError && !primaryError) throw lastError
     } catch (error) {
       if (!isCurrent()) return
       addRuntimeEvent('warn', 'asr_fallback', 'Backup recognition failed', { error: String(error) })
@@ -213,8 +219,17 @@ export class AsrFallbackProvider implements TranscriptionProvider {
     }
     if (!result || !isCurrent()) return
     run.chunks = []
-    // Preserve protocol-incomplete handling when no backup was available for a bare done.
-    if (!doneOnly || run.asr || result !== original) this.callbacks.onFinal?.(result)
+    if (primaryError && !result.asrText.trim()) {
+      // No backup recovered text: report the main engine's error so history keeps the real reason.
+      addRuntimeEvent('warn', 'asr_fallback', 'No backup recovered the failed recognition', {
+        runId: run.options.runId,
+        error: primaryError,
+      })
+      this.callbacks.onError?.(primaryError)
+    } else if (!doneOnly || run.asr || result !== original) {
+      // Preserve protocol-incomplete handling when no backup was available for a bare done.
+      this.callbacks.onFinal?.(result)
+    }
     if (isCurrent()) {
       this.run = null
       this.callbacks.onDone?.()

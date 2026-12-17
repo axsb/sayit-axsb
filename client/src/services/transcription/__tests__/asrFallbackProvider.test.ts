@@ -122,11 +122,50 @@ describe('AsrFallbackProvider', () => {
     expect(mocks.transcribe).toHaveBeenCalledOnce()
   })
 
-  it('does not retry primary provider errors', async () => {
-    const { primary, callbacks } = await setup()
-    primary.callbacks.onError?.('bad key')
+  it('replays audio after a primary processing error', async () => {
+    const { primary, callbacks, audio } = await setup('cloud_api')
+    primary.callbacks.onError?.('429 rate limit')
     primary.callbacks.onDone?.()
-    expect(callbacks.onError).toHaveBeenCalledWith('bad key')
+    await vi.waitFor(() => expect(callbacks.onFinal).toHaveBeenCalledOnce())
+    expect(mocks.transcribe.mock.calls[0][1]).toEqual([audio])
+    expect(callbacks.onFinal.mock.calls[0][0]).toMatchObject({ asrText: 'Recovered', asrFallback: true })
+    expect(callbacks.onError).not.toHaveBeenCalled()
+    expect(callbacks.onDone).toHaveBeenCalledOnce()
+  })
+
+  it.each([
+    ['every backup fails', () => mocks.transcribe.mockRejectedValue(new Error('offline'))],
+    ['the backup returns nothing', () => mocks.transcribe.mockResolvedValue(empty)],
+    ['fallback is off', () => mocks.load.mockResolvedValue([])],
+  ])('reports the primary error once when %s', async (_case, arrange) => {
+    arrange()
+    const { primary, callbacks } = await setup('cloud_api')
+    primary.callbacks.onError?.('429 rate limit')
+    primary.callbacks.onDone?.()
+    await vi.waitFor(() => expect(callbacks.onDone).toHaveBeenCalledOnce())
+    expect(callbacks.onError).toHaveBeenCalledOnce()
+    expect(callbacks.onError).toHaveBeenCalledWith('429 rate limit')
+    expect(callbacks.onFinal).not.toHaveBeenCalled()
+  })
+
+  it('forwards errors that arrive while still recording', async () => {
+    const primary = new Primary('server')
+    const provider = new AsrFallbackProvider(primary)
+    const callbacks = { onFinal: vi.fn(), onDone: vi.fn(), onError: vi.fn() }
+    await provider.connect(callbacks)
+    provider.start({ runId: 1 })
+    provider.sendAudio(new Int16Array(16000).fill(3000).buffer)
+    primary.callbacks.onError?.('connection lost')
+    expect(callbacks.onError).toHaveBeenCalledWith('connection lost')
+    expect(mocks.transcribe).not.toHaveBeenCalled()
+  })
+
+  it('forwards errors after ASR already produced text', async () => {
+    const { primary, callbacks } = await setup()
+    primary.callbacks.onASR?.({ text: 'Already recognized', asrMs: 20, durationSec: 1 })
+    primary.callbacks.onError?.('AI cleanup failed')
+    primary.callbacks.onDone?.()
+    expect(callbacks.onError).toHaveBeenCalledWith('AI cleanup failed')
     expect(mocks.transcribe).not.toHaveBeenCalled()
   })
 
