@@ -43,6 +43,7 @@ export const DEFAULTS: Record<string, unknown> = {
   // 语音翻译 / 随便问。只收组合键；设了就是开启，留空 = 关闭（没有单独的开关）。
   shortcutTranslate: '',
   shortcutAsk: '',
+  shortcutPasteLast: '', // SayIt-Plus: paste last transcript again; empty = off
 
   // ── 语音翻译 / 随便问（见 services/voiceActions）──
   // 键名与 Rust commands/shortcuts.rs 的 VOICE_ACTION_SHORTCUTS 一致。

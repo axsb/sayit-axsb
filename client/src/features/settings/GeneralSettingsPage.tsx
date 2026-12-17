@@ -21,6 +21,7 @@ import MicrophoneSection from './MicrophoneSection'
 import type { MicVolumeLevel } from './MicrophoneSection'
 import { ComboShortcutInput } from './ShortcutInputs'
 import VoiceActionsSection from './VoiceActionsSection'
+import PasteLastShortcutRow from './PasteLastShortcutRow' // SayIt-Plus
 import { voiceActionShortcutConflict } from '@/services/voiceActions/shortcutConflicts'
 import { t, type LanguagePreference, type TranslationKey } from '@/i18n'
 import { useT } from '@/i18n/useT'
@@ -248,6 +249,7 @@ export default function GeneralSettingsPage() {
         {/* 语音翻译 / 随便问：设了快捷键就是开启，没设时是「添加快捷键」的空位。
             「AI 整理快捷键」0.2.8 去掉了（用户 2026-12 定）：标题栏和托盘里都有开关，Rust 启动时清掉存量值（main.rs） */}
         <VoiceActionsSection />
+        <PasteLastShortcutRow />
       </SettingsGroup>
 
       {/* 录音排在快捷键后面（用户 2026-12-19 改的；之前定过麦克风排最前）：快捷键是每天都要看的，麦克风一般选一次就不动了。 */}

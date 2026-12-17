@@ -41,9 +41,11 @@ pub fn shortcuts_changed(
 /// 语音翻译 / 随便问的快捷键：(快捷键, 发给前端的事件)。设了就是开启，留空就是关闭。
 /// 和免提键一样：组合键走 global_shortcut（按一下开始、再按一下结束）；单键和鼠标键由底层钩子处理
 /// （keyboard::voice_keys_from_storage），还能按住说话。键名与前端 services/voiceActions/settings.ts 一致。
-pub(crate) const VOICE_ACTION_SHORTCUTS: [(&str, &str); 2] = [
+pub(crate) const VOICE_ACTION_SHORTCUTS: [(&str, &str); 3] = [
     ("shortcutTranslate", "toggle-translate"),
     ("shortcutAsk", "toggle-ask"),
+    // SayIt-Plus: paste the last transcript again (client/src/services/recorder/pasteLastTranscript.ts)
+    ("shortcutPasteLast", "paste-last-transcript"),
 ];
 
 /// 集中注册所有 global_shortcut：免提组合键、AI 整理开关、语音翻译 / 随便问和各润色模式切换快捷键。

@@ -631,6 +631,12 @@ export function onVoiceActionUp(cb: (data: { heldMs?: number; vk?: number; sourc
   return () => { unlisten.then((fn) => fn()) }
 }
 
+/** SayIt-Plus: "paste last transcript" shortcut (see recorder/pasteLastTranscript.ts). */
+export function onPasteLastTranscript(cb: (data?: unknown) => void) {
+  const unlisten = listen<unknown>('paste-last-transcript', (event) => cb(event.payload))
+  return () => { unlisten.then((fn) => fn()) }
+}
+
 /**
  * 悬浮窗请主窗用浏览器打开一个链接（答案卡上的来源）。
  *
