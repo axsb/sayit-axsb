@@ -59,6 +59,7 @@ import { MicLevelMonitor } from './MicLevelMonitor'
 import { HistoryWriter, type HistoryMetadata } from './HistoryWriter'
 import { RunState } from './RunState'
 import { InsertionController } from './InsertionController'
+import { findLastTranscript, waitForModifiersReleased } from './pasteLastTranscript' // SayIt-Plus
 import { defaultRecordingSettings, type RecordingSettings } from './RecordingSettings'
 import { createDefaultUserStats } from '../personalization/defaults'
 import { resolvePromptRouting } from '../personalization/promptRouter'
@@ -617,6 +618,8 @@ export class RecorderOrchestrator {
     }
     bridge.onToggleTranslate((payload) => onVoiceAction('translate', payload))
     bridge.onToggleAsk((payload) => onVoiceAction('ask', payload))
+    // SayIt-Plus: put the last transcript at the cursor again (recorder/pasteLastTranscript.ts)
+    bridge.onPasteLastTranscript(() => { void this.pasteLastTranscript() })
 
     // 答案卡上的来源链接。只放行 http(s)：链接来自模型的回答，不能把任意协议交给系统打开。
     bridge.onOverlayOpenLink(({ url }) => {
@@ -1412,6 +1415,38 @@ export class RecorderOrchestrator {
         return
       }
     }
+  }
+
+  /**
+   * SayIt-Plus: paste the newest history transcript again, through the same insertion path and fallback card
+   * as a dictation. Only when idle; a run of its own so a fallback card from it can be dismissed like any other.
+   */
+  private async pasteLastTranscript() {
+    if (this.state !== 'idle' || this.activeRunId !== 0) {
+      addRuntimeEvent('info', 'recorder', 'Paste last transcript ignored', { state: this.state, activeRunId: this.activeRunId })
+      return
+    }
+    const text = await findLastTranscript().catch(() => '')
+    if (!text) {
+      addRuntimeEvent('info', 'recorder', 'Paste last transcript: no transcript in history')
+      return
+    }
+    if (this.state !== 'idle' || this.activeRunId !== 0) return
+    const runId = ++this.runSequence
+    this.activeRunId = runId
+    this.activeFallbackToken = 0
+    addRuntimeEvent('info', 'recorder', 'Paste last transcript', { runId, textLen: text.length })
+    const outcome = await this.insertion.insert(text, {
+      runId,
+      probeResult: null,
+      finalReceivedAt: 0,
+      protectClipboard: this.settings.protectClipboard,
+      isCurrent: () => this.isRunCurrent(runId),
+      waitForModifierRelease: async () => { await waitForModifiersReleased() },
+      beforeIrreversiblePaste: async () => {},
+    })
+    if (outcome.kind === 'fallback') this.showFallbackAndReset(text, outcome.reason, runId)
+    else this.finishRun(runId)
   }
 
   /**

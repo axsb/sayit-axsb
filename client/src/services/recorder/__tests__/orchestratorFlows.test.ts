@@ -66,6 +66,8 @@ vi.mock('../../bridge', () => {
     onToggleHandsFree: h.on('hands-free'),
     onToggleTranslate: h.on('translate'),
     onToggleAsk: h.on('ask'),
+    onPasteLastTranscript: h.on('pasteLast'), // SayIt-Plus
+    getPTTPhysicalKeyStates: vi.fn(() => Promise.resolve([])), // SayIt-Plus
     onOverlayOpenLink: h.on('open-link'),
     onPTTTimeoutWarning: h.on('timeout-warning'),
     onEscapeAction: h.on('escape'),
@@ -121,6 +123,8 @@ vi.mock('../../store', async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   getSetting: vi.fn(async (key: string, fallback: unknown) => (key in h.state.settings ? h.state.settings[key] : fallback)),
   addHistory: vi.fn(async (record: Record<string, unknown>) => { store.history.push(record) }),
+  // SayIt-Plus: newest first, like the Rust history list
+  listHistory: vi.fn(async () => [...store.history].reverse()),
   updateHistoryRecord: vi.fn(async (id: string, patch: Record<string, unknown>) => {
     const rec = store.history.find((r) => r.id === id)
     if (rec) Object.assign(rec, patch)
@@ -848,5 +852,60 @@ describe('RecorderOrchestrator 语音翻译 / 随便问', () => {
     expect(next.length).toBeGreaterThan(0)
     expect(next.every((p) => p.modeLabel === '')).toBe(true)
     vi.mocked(invoke).mockReset().mockImplementation(async () => undefined)
+  })
+})
+
+// SayIt-Plus: "Paste last transcript" shortcut (own/paste-last-transcript)
+describe('RecorderOrchestrator 重新插入上一条', () => {
+  it('pastes the newest transcript, the AI-cleaned text first', async () => {
+    store.history = [
+      { id: 'a', asrText: 'old raw', llmText: '' },
+      { id: 'b', asrText: 'new raw', llmText: 'new clean' },
+    ]
+    await startedOrchestrator()
+    emit('pasteLast')
+    await flush(60)
+    expect(bridge.pasteText).toHaveBeenCalledTimes(1)
+    expect(vi.mocked(bridge.pasteText).mock.calls[0][0]).toBe('new clean')
+    expect(orch.getState()).toBe('idle')
+  })
+
+  it('skips failed (empty) runs and takes the one before', async () => {
+    store.history = [
+      { id: 'a', asrText: 'last good', llmText: '' },
+      { id: 'b', asrText: '', llmText: '', isEmpty: true },
+    ]
+    await startedOrchestrator()
+    emit('pasteLast')
+    await flush(60)
+    expect(vi.mocked(bridge.pasteText).mock.calls[0][0]).toBe('last good')
+  })
+
+  it('does nothing with an empty history', async () => {
+    await startedOrchestrator()
+    emit('pasteLast')
+    await flush(60)
+    expect(bridge.pasteText).not.toHaveBeenCalled()
+  })
+
+  it('shows the fallback card when the target is not editable', async () => {
+    store.history = [{ id: 'a', asrText: 'some text', llmText: '' }]
+    h.state.probe = { ...h.state.probe, editable: false, verdict: 'not_editable' }
+    await startedOrchestrator()
+    emit('pasteLast')
+    await flush(60)
+    expect(bridge.pasteText).not.toHaveBeenCalled()
+    expect(vi.mocked(addRuntimeEvent).mock.calls.some((c) => c[2] === 'Showing fallback card')).toBe(true)
+  })
+
+  it('is ignored while recording', async () => {
+    store.history = [{ id: 'a', asrText: 'some text', llmText: '' }]
+    await startedOrchestrator()
+    emit('ptt-down')
+    await flush()
+    expect(orch.getState()).toBe('recording')
+    emit('pasteLast')
+    await flush(60)
+    expect(bridge.pasteText).not.toHaveBeenCalled()
   })
 })

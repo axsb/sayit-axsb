@@ -49,6 +49,11 @@ static SHORTCUT_CAPTURE: AtomicBool = AtomicBool::new(false);
 /// 捕获到侧键 down 后，记住其 vk，好把配对的 up 也一并吞掉（否则可能残留导航）。
 static CONSUME_XUP_VK: AtomicU32 = AtomicU32::new(0);
 
+/// SayIt-Plus: read by paste_last_mouse.rs, which leaves mouse buttons alone while a shortcut is being recorded.
+pub fn shortcut_capture_active() -> bool {
+    SHORTCUT_CAPTURE.load(Ordering::SeqCst)
+}
+
 /// 打开/关闭录制捕获模式（供设置页录制快捷键时调用）。
 pub fn set_shortcut_capture(on: bool) {
     SHORTCUT_CAPTURE.store(on, Ordering::SeqCst);

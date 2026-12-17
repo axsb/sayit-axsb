@@ -7,6 +7,7 @@ mod locale;
 mod storage;
 mod window;
 mod keyboard;
+mod paste_last_mouse; // SayIt-Plus
 mod context;
 mod inject;
 mod providers;

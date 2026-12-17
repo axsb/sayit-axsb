@@ -40,9 +40,11 @@ pub fn shortcuts_changed(
 
 /// 语音翻译 / 随便问的快捷键：(快捷键, 发给前端的事件)。设了就是开启，留空就是关闭。
 /// 只支持组合键（走 global_shortcut），不进底层键盘钩子。键名与前端 services/voiceActions/settings.ts 一致。
-const VOICE_ACTION_SHORTCUTS: [(&str, &str); 2] = [
+const VOICE_ACTION_SHORTCUTS: [(&str, &str); 3] = [
     ("shortcutTranslate", "toggle-translate"),
     ("shortcutAsk", "toggle-ask"),
+    // SayIt-Plus: paste the last transcript again (client/src/services/recorder/pasteLastTranscript.ts)
+    ("shortcutPasteLast", "paste-last-transcript"),
 ];
 
 /// 集中注册所有 global_shortcut：免提组合键、AI 整理开关、语音翻译 / 随便问和各润色模式切换快捷键。
@@ -140,6 +142,9 @@ pub fn register_all_global_shortcuts(app: &AppHandle, storage: &Storage) {
             log::info!("Registered {} shortcut: {}", event, accel_for_log);
         }
     }
+
+    // SayIt-Plus: a mouse button for "paste last transcript" goes through its own small hook (paste_last_mouse.rs)
+    crate::paste_last_mouse::configure(app, storage.get("shortcutPasteLast", None).as_str().unwrap_or(""));
 
     // 润色模式切换快捷键：presetShortcuts = { presetId: 组合键 }
     let preset_map = storage.get("presetShortcuts", None);
