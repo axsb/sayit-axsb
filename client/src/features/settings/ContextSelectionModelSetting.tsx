@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
+import { Info } from 'lucide-react'
 import { Feedback } from '@/components/ui/feedback'
 import { Select, type SelectOption } from '@/components/ui/select'
+import { Tooltip } from '@/components/ui/tooltip'
 import { useT } from '@/i18n/useT'
 import { getSetting, setSetting } from '@/services/store'
 import { CONTEXT_SELECTION_AI_PROFILE_KEY } from '@/services/transcription/selectionAi'
@@ -13,6 +15,7 @@ export default function ContextSelectionModelSetting() {
   const [profileId, setProfileId] = useState('')
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
+  const [helpFocused, setHelpFocused] = useState(false)
   const [error, setError] = useState<'load' | 'save' | null>(null)
   const revision = useRef(0)
   const savingRef = useRef(false)
@@ -89,15 +92,23 @@ export default function ContextSelectionModelSetting() {
   return (
     <div className="mt-4 border-t border-border pt-4">
       <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2">
-        <div className="min-w-0 flex-[1_1_16rem]">
+        <div className="flex min-w-0 flex-[1_1_14rem] items-center gap-1.5">
           <p id="context-selection-ai-label" className="text-sm text-foreground">
             {t('settings.contextAware.model')}
           </p>
-          <p className="mt-0.5 text-xs leading-relaxed text-muted-foreground">
-            {!loading && !usable.length && !error
-              ? t('settings.contextAware.modelEmpty')
-              : t('settings.contextAware.modelDesc')}
-          </p>
+          <Tooltip variant="light" content={t('settings.contextAware.modelDesc')} forceVisible={helpFocused}>
+            <button
+              type="button"
+              aria-label={t('settings.helpAria', { label: t('settings.contextAware.model') })}
+              aria-describedby="context-selection-ai-help"
+              onFocus={() => setHelpFocused(true)}
+              onBlur={() => setHelpFocused(false)}
+              className="rounded text-muted-foreground/50 transition-colors hover:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              <Info className="h-3.5 w-3.5" aria-hidden="true" />
+            </button>
+          </Tooltip>
+          <span id="context-selection-ai-help" className="sr-only">{t('settings.contextAware.modelDesc')}</span>
         </div>
         <Select
           size="sm"
@@ -110,6 +121,9 @@ export default function ContextSelectionModelSetting() {
           className="w-56 shrink-0"
         />
       </div>
+      {!loading && !usable.length && !error && (
+        <p className="mt-2 text-xs text-muted-foreground">{t('settings.contextAware.modelEmpty')}</p>
+      )}
       {missing && !error && (
         <Feedback className="mt-3" tone="warning" message={t('settings.contextAware.modelMissing')} />
       )}

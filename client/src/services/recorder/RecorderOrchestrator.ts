@@ -2,7 +2,7 @@ import * as bridge from '../bridge'
 import { matchRealEndpoint, startCapture, stopCapture, type ActiveMicrophoneInfo } from '../audio'
 import { isVirtualLabel, rememberWorkingMic, resolveMicPlan, type CaptureEndpoint, type MicPlan } from '../micRouting'
 import { getProvider, MID_SESSION_DISCONNECT_ERROR, type TranscriptionProvider, type TranscriptionCallbacks, type FinalResult } from '../transcription'
-import { resolveAiPolicy, serverShouldPolish, type AiConfigSnapshot } from '../transcription/aiPolicy'
+import { resolveAiPolicy, serverShouldPolish } from '../transcription/aiPolicy'
 import { getRuntimeServerAiSource } from '../transcription/serverAiSource'
 import { getServerAiAvailability, takeServerAiToast } from '../transcription/serverAiAvailability'
 import { loadSelectionAiConfig } from '../transcription/selectionAi'
@@ -52,7 +52,7 @@ import {
 import { applyTextTransforms } from '../textPostProcess'
 import type { ActiveAppContext } from '../../types/appContext'
 import type { ClientRuntimeInfo } from '../../types/appApi'
-import { OverlayService, type FailureRecovery } from './OverlayService'
+import { OverlayService } from './OverlayService'
 import { PasteService, type ProbeResult } from './PasteService'
 import { AudioArchiveService } from './AudioArchiveService'
 import { MicLevelMonitor } from './MicLevelMonitor'
@@ -206,6 +206,7 @@ export class RecorderOrchestrator {
   /** Guard against re-entrant startRecording calls during async setup */
   private startRecordingLock = false
   private processingTimeoutId: ReturnType<typeof setTimeout> | null = null
+  private processingDeadline = 0
   /** 插入阶段专属超时；处理超时在 onFinal 里已被清掉，管不到这一段。 */
   private insertionTimeoutId: ReturnType<typeof setTimeout> | null = null
   private timedOutProcessingContext: TimedOutProcessingContext | null = null
@@ -872,6 +873,7 @@ export class RecorderOrchestrator {
   }
 
   private clearProcessingTimeout() {
+    this.processingDeadline = 0
     if (this.processingTimeoutId) {
       clearTimeout(this.processingTimeoutId)
       this.processingTimeoutId = null
@@ -1102,6 +1104,15 @@ export class RecorderOrchestrator {
         // 仅在录音进行中把流式中间结果推给悬浮窗；下一次 listening 心跳会带上它一起渲染
         if (this.state !== 'recording') return
         this.overlayService.setStreamingText(text)
+      },
+
+      onFallbackStart: (mode) => {
+        if (this.state !== 'processing' || this.run.finalHandledInCurrentRun) return
+        // Allow the private server request to time out and advance the chain before the recorder expires.
+        const timeout = _computeProcessingTimeoutMs(this.getAudioDurationSec(), mode)
+        // A local backup may have to load a different model before inference.
+        const minimumMs = mode === 'local' ? 90_000 : mode === 'server' ? 65_000 : 0
+        this.processingDeadline = Date.now() + Math.max(timeout, minimumMs)
       },
 
       onASR: (result) => {
@@ -2093,6 +2104,7 @@ export class RecorderOrchestrator {
     }
 
     const processingTimeoutMs = this.computeProcessingTimeoutMs(audioDur)
+    this.processingDeadline = Date.now() + processingTimeoutMs
     addRuntimeEvent('info', 'recorder', 'Entered processing', {
       audioSec: audioDur,
       timeoutMs: processingTimeoutMs,
@@ -2108,6 +2120,11 @@ export class RecorderOrchestrator {
     let insertionExtensions = 0
     const onProcessingTimeout = () => {
       if (this.state !== 'processing' || !this.isRunCurrent(runId)) return
+      const remainingMs = this.processingDeadline - Date.now()
+      if (remainingMs > 0) {
+        this.processingTimeoutId = setTimeout(onProcessingTimeout, remainingMs)
+        return
+      }
       if (this.textInsertionInFlight) {
         if (insertionExtensions < MAX_INSERTION_TIMEOUT_EXTENSIONS) {
           insertionExtensions++
