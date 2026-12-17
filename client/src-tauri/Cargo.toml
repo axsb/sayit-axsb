@@ -57,7 +57,7 @@ silero-vad-crs = { version = "=0.4.0", features = ["auto"] }
 [target.'cfg(windows)'.dependencies.transcribe-cpp]
 version = "0.1.3"
 default-features = false
-features = ["dynamic-backends", "vulkan"]
+features = ["dynamic-backends"]  # SayIt-Plus: no vulkan (no Vulkan SDK needed, local models on CPU)
 
 # macOS：metal + 静态链接。不开 dynamic-backends，就不会产出要随包分发、逐个签名的
 # dylib，build.rs 的暂存步骤也自然跳过（拿不到 DEP_TRANSCRIBE_CPP_RUNTIME_DIR）。

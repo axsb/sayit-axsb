@@ -781,7 +781,8 @@ fn main() {
                 let already_set = storage.get("autoLaunchInitialized", None);
                 if already_set.is_null() || already_set.as_str() == Some("") {
                     // 首次运行，注册开机自启并标记（新注册已带 --minimized 参数）
-                    let _ = autostart.enable();
+                    // SayIt-Plus: leave autostart off on first run (still selectable in settings)
+                    let _ = &autostart;
                     let flag = serde_json::json!("true");
                     let _ = storage.set("autoLaunchInitialized", &flag);
                     let _ = storage.set("autoLaunchArgsMigrated", &flag);
