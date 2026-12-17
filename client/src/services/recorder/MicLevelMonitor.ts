@@ -351,7 +351,9 @@ export class MicLevelMonitor {
       this.host.overlay.showNoSignalWarning({ virtualMic })
     } else {
       addRuntimeEvent('warn', 'recorder', 'Microphone volume is low')
-      this.host.overlay.showLowVolumeWarning()
+      // SayIt-Plus: no "move closer to the mic" hint. On real recordings it fired mostly in the middle of
+      // normal speech (RMS dips between words). Only log it; a red "no sound" warning is cleared, not replaced.
+      this.host.overlay.clearWarning()
     }
   }
 

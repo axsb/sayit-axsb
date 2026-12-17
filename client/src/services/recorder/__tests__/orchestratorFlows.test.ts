@@ -598,12 +598,13 @@ describe('RecorderOrchestrator 麦克风电平提醒', () => {
     expect(stopOpts.audioStats).toMatchObject({ peakAmplitude: 0, silenceRatio: 1 })
   })
 
-  it('有声音但很小：只提示「请靠近麦克风」，不说「未检测到声音」', async () => {
+  // SayIt-Plus: the low volume hint is not shown at all, only logged
+  it('有声音但很小：不提示「请靠近麦克风」，也不说「未检测到声音」', async () => {
     await startedOrchestrator()
     emit('ptt-down')
     await flush()
     feedAudio(2.5, 40)
-    expect(warnings()).toContain('overlay.warnLowVolume')
+    expect(warnings()).not.toContain('overlay.warnLowVolume')
     expect(warnings()).not.toContain('overlay.warnNoSignal')
   })
 
