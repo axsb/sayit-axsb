@@ -248,5 +248,8 @@ describe('shortcut conflicts', () => {
     expect(await checkVoiceActionShortcut('Control+Alt+Q', 'pasteLast')).toBe('settings.shortcuts.conflictAsk')
     expect(await checkVoiceActionShortcut('Control+Alt+V', 'pasteLast')).toBeNull()
     expect(await voiceActionShortcutConflict((existing) => existing === 'Control+Alt+V')).toBe('pasteLast.conflict')
+    settingsWith({ shortcutHandsFree: 'XButton2', shortcutPTT: 'XButton1' })
+    expect(await checkVoiceActionShortcut('XButton2', 'pasteLast')).toBe('settings.shortcuts.conflictHandsFree')
+    expect(await checkVoiceActionShortcut('XButton1', 'pasteLast')).toBe('settings.shortcuts.conflictPtt')
   })
 })

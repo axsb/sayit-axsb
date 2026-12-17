@@ -38,7 +38,8 @@ export async function checkVoiceActionShortcut(value: string, self: VoiceActionK
     getSetting<string>('shortcutToggleAi', ''),
     getPresetShortcuts(),
   ])
-  if (ptt && pttShortcutConflictsWithAccelerator(ptt, value)) return t('settings.shortcuts.conflictPtt')
+  // SayIt-Plus: `ptt === value` also catches a mouse button (paste-last may use one)
+  if (ptt && (ptt === value || pttShortcutConflictsWithAccelerator(ptt, value))) return t('settings.shortcuts.conflictPtt')
   if (handsFree && handsFree === value) return t('settings.shortcuts.conflictHandsFree')
   if (aiToggle && aiToggle === value) return t('settings.shortcuts.conflictAiToggle')
   if (Object.values(presetShortcuts).includes(value)) return t('settings.shortcuts.conflictPreset')

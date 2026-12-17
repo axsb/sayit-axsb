@@ -1,5 +1,6 @@
 // SayIt-Plus: settings row for the "Paste last transcript" shortcut (branch own/paste-last-transcript).
-// Key combinations only, like the translate / ask shortcuts: they share the same Rust global-shortcut table.
+// Key combinations go through the Rust global-shortcut table (like translate / ask); a mouse button (side or
+// middle) goes through the small hook in src-tauri/src/paste_last_mouse.rs.
 
 import { useEffect, useState } from 'react'
 import { useT } from '@/i18n/useT'
@@ -33,6 +34,7 @@ export default function PasteLastShortcutRow() {
     <ComboShortcutInput
       value={value}
       comboOnly
+      allowMouseShortcut
       validate={(next) => checkVoiceActionShortcut(next, 'pasteLast')}
       onChange={(next) => { void save(next) }}
       label={t('pasteLast.title')}

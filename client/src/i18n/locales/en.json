@@ -238,7 +238,7 @@
   "settings.shortcuts.conflictTranslate": "This key is already used by the Voice translate shortcut. Choose another one.",
   "settings.shortcuts.conflictAsk": "This key is already used by the Ask anything shortcut. Choose another one.",
   "pasteLast.title": "Paste last transcript",
-  "pasteLast.desc": "Puts your most recent transcript at the cursor again, for when a dictation was not inserted. Click into the text field first, then press the key combination.",
+  "pasteLast.desc": "Puts your most recent transcript at the cursor again, for when a dictation was not inserted. Set a key combination or a mouse side button, click into the text field, then press it.",
   "pasteLast.conflict": "This key is already used by the Paste last transcript shortcut. Choose another one.",
   "settings.prefs.title": "Preferences",
   "settings.prefs.readySound": "Ready chime",

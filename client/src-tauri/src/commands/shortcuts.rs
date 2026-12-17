@@ -143,6 +143,9 @@ pub fn register_all_global_shortcuts(app: &AppHandle, storage: &Storage) {
         }
     }
 
+    // SayIt-Plus: a mouse button for "paste last transcript" goes through its own small hook (paste_last_mouse.rs)
+    crate::paste_last_mouse::configure(app, storage.get("shortcutPasteLast", None).as_str().unwrap_or(""));
+
     // 润色模式切换快捷键：presetShortcuts = { presetId: 组合键 }
     let preset_map = storage.get("presetShortcuts", None);
     if let Some(obj) = preset_map.as_object() {
