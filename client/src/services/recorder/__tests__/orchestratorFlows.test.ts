@@ -345,6 +345,38 @@ describe('RecorderOrchestrator 主路径', () => {
   })
 })
 
+describe('RecorderOrchestrator recovery', () => {
+  it('records the successful backup engine rather than the primary selection', async () => {
+    provider.mode = 'local'
+    await startedOrchestrator()
+    await recordAndRelease(2)
+
+    provider.callbacks!.onFallbackStart('cloud_api')
+    provider.callbacks!.onFinal(finalResult('Recovered text', {
+      asrFallback: true,
+      workMode: 'cloud_api',
+      asrEngine: 'openai_compat',
+      asrModel: 'backup-model',
+      aiSource: 'custom',
+      aiStatus: 'applied',
+      aiProvider: 'openrouter',
+      aiModel: 'deepseek/deepseek-v4.1-flash',
+    }))
+    await flush(60)
+
+    expect(store.history).toHaveLength(1)
+    expect(store.history[0]).toMatchObject({
+      workMode: 'cloud_api',
+      asrFallback: true,
+      asrProvider: 'backup-model',
+      aiProvider: 'openrouter',
+      aiModel: 'deepseek/deepseek-v4.1-flash',
+    })
+    expect(vi.mocked(bridge.pasteText).mock.calls[0][0]).toBe('Recovered text')
+    expect(orch.getState()).toBe('idle')
+  })
+})
+
 describe('RecorderOrchestrator 失败与边界路径', () => {
   it('按住不到 0.5 秒：取消会话，不存历史，不插字', async () => {
     await startedOrchestrator()
@@ -565,6 +597,21 @@ describe('RecorderOrchestrator 超时与迟到结果', () => {
     vi.stubGlobal('window', globalThis)
   }
   afterEach(() => { vi.unstubAllGlobals() })
+
+  it('gives a server backup its own deadline instead of expiring at the primary timeout', async () => {
+    provider.mode = 'cloud_api'
+    await startedOrchestrator()
+    fake()
+    await recordAndRelease(2)
+    await vi.advanceTimersByTimeAsync(30_000)
+    provider.callbacks!.onFallbackStart('server')
+    await vi.advanceTimersByTimeAsync(2_000)
+    expect(orch.getState()).toBe('processing')
+    provider.callbacks!.onFinal(finalResult('Recovered before backup timeout'))
+    await vi.advanceTimersByTimeAsync(100)
+    expect(orch.getState()).toBe('idle')
+    expect(store.history).toHaveLength(1)
+  })
 
   it('超时后宽限期内等到迟到结果：照样存历史并插字', async () => {
     await startedOrchestrator()

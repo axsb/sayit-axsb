@@ -264,6 +264,8 @@ export class HistoryWriter {
 
   /** 异步获取当前模式下的 ASR/AI 供应商信息 */
   async buildProviderMetadata(mode: WorkMode, finalResult?: FinalResult): Promise<{
+    workMode?: HistoryRecord['workMode']
+    asrFallback?: boolean
     asrProvider?: string
     aiProvider?: string
     aiModel?: string
@@ -273,6 +275,16 @@ export class HistoryWriter {
     const executionMeta = {
       aiSource: finalResult?.aiSource,
       aiStatus: finalResult?.aiStatus,
+    }
+    if (finalResult?.asrFallback) {
+      return {
+        workMode: finalResult.workMode,
+        asrFallback: true,
+        asrProvider: finalResult.asrModel || finalResult.asrEngine,
+        aiProvider: finalResult.aiProvider,
+        aiModel: finalResult.aiModel,
+        ...executionMeta,
+      }
     }
     if (mode === 'server') {
       let asrProvider = finalResult?.asrModel || finalResult?.asrEngine || 'server'
