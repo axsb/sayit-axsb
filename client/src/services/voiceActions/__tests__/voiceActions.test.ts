@@ -240,4 +240,13 @@ describe('shortcut conflicts', () => {
     expect(await voiceActionShortcutConflict((existing) => existing === 'Control+Alt+Q')).toBe('settings.shortcuts.conflictAsk')
     expect(await voiceActionShortcutConflict((existing) => existing === 'Control+Alt+X')).toBeNull()
   })
+
+  // SayIt-Plus: the paste-last shortcut takes part in the same checks
+  it('treats the paste-last shortcut like the voice action keys', async () => {
+    settingsWith({ shortcutPasteLast: 'Control+Alt+V', [VOICE_ACTION_KEYS.askShortcut]: 'Control+Alt+Q' })
+    expect(await checkVoiceActionShortcut('Control+Alt+V', 'ask')).toBe('pasteLast.conflict')
+    expect(await checkVoiceActionShortcut('Control+Alt+Q', 'pasteLast')).toBe('settings.shortcuts.conflictAsk')
+    expect(await checkVoiceActionShortcut('Control+Alt+V', 'pasteLast')).toBeNull()
+    expect(await voiceActionShortcutConflict((existing) => existing === 'Control+Alt+V')).toBe('pasteLast.conflict')
+  })
 })

@@ -8,7 +8,7 @@ import { pttShortcutConflictsWithAccelerator } from '@/lib/shortcutKeys'
 import { getPresetShortcuts, getSetting } from '../store'
 import { VOICE_ACTION_KEYS } from './settings'
 
-type VoiceActionKind = 'translate' | 'ask'
+type VoiceActionKind = 'translate' | 'ask' | 'pasteLast' // pasteLast: SayIt-Plus
 
 /**
  * 别的快捷键提交前调用：`matches(已设的键)` 为真时说明撞上了，返回错误文案。
@@ -18,12 +18,14 @@ export async function voiceActionShortcutConflict(
   matches: (existing: string) => boolean,
   except?: VoiceActionKind,
 ): Promise<string | null> {
-  const [translate, ask] = await Promise.all([
+  const [translate, ask, pasteLast] = await Promise.all([
     getSetting<string>(VOICE_ACTION_KEYS.translateShortcut, ''),
     getSetting<string>(VOICE_ACTION_KEYS.askShortcut, ''),
+    getSetting<string>('shortcutPasteLast', ''), // SayIt-Plus
   ])
   if (except !== 'translate' && translate && matches(translate)) return t('settings.shortcuts.conflictTranslate')
   if (except !== 'ask' && ask && matches(ask)) return t('settings.shortcuts.conflictAsk')
+  if (except !== 'pasteLast' && pasteLast && matches(pasteLast)) return t('pasteLast.conflict') // SayIt-Plus
   return null
 }
 

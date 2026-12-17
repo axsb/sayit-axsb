@@ -37,6 +37,7 @@ const SETTINGS_EXPORT_KEYS = [
   'shortcutToggleAi',
   'shortcutTranslate',
   'shortcutAsk',
+  'shortcutPasteLast', // SayIt-Plus
   'translate.targetLanguage',
   'ask.searchMode',
   'ask.useSelection',

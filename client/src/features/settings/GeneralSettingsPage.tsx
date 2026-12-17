@@ -21,6 +21,7 @@ import type { MicVolumeLevel } from './MicrophoneSection'
 import { ComboShortcutInput, PTTShortcutInput } from './ShortcutInputs'
 import { pttShortcutConflictsWithAccelerator } from '@/lib/shortcutKeys'
 import VoiceActionsSection from './VoiceActionsSection'
+import PasteLastShortcutRow from './PasteLastShortcutRow' // SayIt-Plus
 import { voiceActionShortcutConflict } from '@/services/voiceActions/shortcutConflicts'
 import { t, type LanguagePreference, type TranslationKey } from '@/i18n'
 import { useT } from '@/i18n/useT'
@@ -314,6 +315,7 @@ export default function GeneralSettingsPage() {
               />
               {/* 语音翻译 / 随便问：默认关，关着时只有一行开关 */}
               <VoiceActionsSection />
+              <PasteLastShortcutRow />
             </div>
           </CardContent>
         </Card>
