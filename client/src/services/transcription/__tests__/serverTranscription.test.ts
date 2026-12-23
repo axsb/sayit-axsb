@@ -64,6 +64,17 @@ describe('server recording transcription', () => {
     expect(polish).not.toHaveBeenCalled()
   })
 
+  it('reports recognized text while the server is still cleaning it up', async () => {
+    const onRecognized = vi.fn()
+    const promise = transcribeWithServer(audio, options, undefined, 'ws://backup/ws', onRecognized)
+    const socket = Socket.instances[0]
+    socket.message({ type: 'ready' })
+    socket.message({ type: 'asr', text: 'Recovered', asr_ms: 10 })
+    expect(onRecognized).toHaveBeenCalledWith({ text: 'Recovered', asrMs: 10, durationSec: 2 })
+    socket.message({ type: 'final', asr_text: 'Recovered', asr_ms: 10 })
+    expect(await promise).toMatchObject({ asrText: 'Recovered' })
+  })
+
   it('closes immediately on cancellation and never sends late audio', async () => {
     const abort = new AbortController()
     const promise = transcribeWithServer(audio, options, abort.signal)

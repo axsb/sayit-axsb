@@ -52,6 +52,24 @@ describe('transcribeWithProfile', () => {
     expect(mocks.polish.mock.calls[0][0].policy.allowCall).toBe(false)
   })
 
+  it('reports recognized text before the AI cleanup starts, but never an empty recognition', async () => {
+    const steps: string[] = []
+    const onRecognized = vi.fn(() => { steps.push('recognized') })
+    mocks.polish.mockImplementation(async () => {
+      steps.push('cleanup')
+      return { llmText: 'Hello', llmMs: 1 }
+    })
+    const run = () => transcribeWithProfile(
+      emptyAsrProfile('groq'), [new Int16Array(16000).buffer], { runId: 1 }, () => true, onRecognized,
+    )
+    await run()
+    expect(steps).toEqual(['recognized', 'cleanup'])
+    expect(onRecognized).toHaveBeenCalledWith({ text: 'Hello', asrMs: 12, durationSec: 1 })
+    mocks.invoke.mockResolvedValue({ text: ' ', elapsed_ms: 12 })
+    await run()
+    expect(onRecognized).toHaveBeenCalledOnce()
+  })
+
   it('does not polish or deliver a result after cancellation during ASR', async () => {
     let current = true
     mocks.invoke.mockImplementation(async () => {

@@ -55,6 +55,22 @@ describe('AsrFallbackProvider', () => {
     mocks.transcribe.mockResolvedValue(recovered)
   })
 
+  it('passes on the text of a backup after a failed request, so the overlay can show the AI cleanup', async () => {
+    const recognized = { text: 'Recovered', asrMs: 5, durationSec: 1 }
+    mocks.transcribe.mockImplementation(async (...args: unknown[]) => {
+      const report = args[4] as (result: typeof recognized) => void
+      report({ ...recognized, text: ' ' })
+      report(recognized)
+      return recovered
+    })
+    const { primary, callbacks } = await setup('cloud_api')
+    primary.callbacks.onError?.('402 Payment Required')
+    primary.callbacks.onDone?.()
+    await vi.waitFor(() => expect(callbacks.onFinal).toHaveBeenCalledOnce())
+    expect(callbacks.onASR.mock.calls).toEqual([[recognized]])
+    expect(callbacks.onASR.mock.invocationCallOrder[0]).toBeLessThan(callbacks.onFinal.mock.invocationCallOrder[0])
+  })
+
   it.each<WorkMode>(['local', 'cloud_api', 'server'])('replays audio once after empty %s recognition', async (mode) => {
     const { primary, callbacks, audio } = await setup(mode)
     finish(primary)

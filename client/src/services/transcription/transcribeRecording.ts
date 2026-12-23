@@ -2,7 +2,7 @@ import { LocalProvider } from './LocalProvider'
 import { transcribeWithProfile } from './profileTranscription'
 import { transcribeWithServer } from './serverTranscription'
 import type { ResolvedAsrTarget } from './asrTarget'
-import type { FinalResult, StartOptions, TranscriptionProvider } from './types'
+import type { ASRResult, FinalResult, StartOptions, TranscriptionProvider } from './types'
 
 /** Runs a provider against existing PCM without changing the application's active provider. */
 async function transcribeWithProvider(
@@ -10,6 +10,7 @@ async function transcribeWithProvider(
   chunks: ArrayBuffer[],
   options: StartOptions,
   signal: AbortSignal,
+  onRecognized?: (result: ASRResult) => void,
 ): Promise<FinalResult | null> {
   if (signal.aborted) return null
   return new Promise((resolve, reject) => {
@@ -26,6 +27,9 @@ async function transcribeWithProvider(
     signal.addEventListener('abort', abort, { once: true })
     void provider
       .connect({
+        onASR: (result) => {
+          if (!settled) onRecognized?.(result)
+        },
         onFinal: (result) => finish(result),
         onError: (message) => finish(null, new Error(message)),
         onDone: () => finish({ asrText: '', llmText: '', asrMs: 0, llmMs: 0, durationSec: 0 }),
@@ -43,11 +47,13 @@ async function transcribeWithProvider(
   })
 }
 
+/** onRecognized reports the text of this attempt before the AI cleanup starts. */
 export async function transcribeRecording(
   target: ResolvedAsrTarget,
   chunks: ArrayBuffer[],
   options: StartOptions,
   signal: AbortSignal,
+  onRecognized?: (result: ASRResult) => void,
 ): Promise<FinalResult | null> {
   const startOptions = {
     ...options,
@@ -61,13 +67,14 @@ export async function transcribeRecording(
   }
   switch (target.mode) {
     case 'cloud_api':
-      return transcribeWithProfile(target.profile, chunks, startOptions, () => !signal.aborted)
+      return transcribeWithProfile(target.profile, chunks, startOptions, () => !signal.aborted, onRecognized)
     case 'local': {
       const result = await transcribeWithProvider(
         new LocalProvider({ modelId: target.modelId, preload: false }),
         chunks,
         startOptions,
         signal,
+        onRecognized,
       )
       return result ? { ...result, asrModel: target.modelId } : null
     }
@@ -78,7 +85,7 @@ export async function transcribeRecording(
         bytes.set(new Uint8Array(chunk), offset)
         offset += chunk.byteLength
       }
-      return transcribeWithServer(bytes.buffer, startOptions, signal, target.url)
+      return transcribeWithServer(bytes.buffer, startOptions, signal, target.url, onRecognized)
     }
   }
 }

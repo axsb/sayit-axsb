@@ -172,6 +172,10 @@ export class AsrFallbackProvider implements TranscriptionProvider {
                   operationId: `${run.options.operationId || run.options.runId}-fallback-${index + 1}`,
                 },
                 run.abort.signal,
+                (recognized) => {
+                  // Same signal as from the main engine: the overlay switches to the AI cleanup.
+                  if (isCurrent() && recognized.text.trim()) this.callbacks.onASR?.(recognized)
+                },
               )
               if (!fallback) return original
               totalAsrMs += fallback.asrMs

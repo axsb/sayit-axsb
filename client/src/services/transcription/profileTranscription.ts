@@ -11,7 +11,7 @@ import { cloudTranscribeRaw, notifyAsrCapabilityMaybeChanged } from '../bridge'
 import { restoreHotwordSpacing } from '../textPostProcess'
 import { policyFromSnapshot, resolveAndLogAiOutcome } from './aiPolicy'
 import { polishWithClientAi } from './clientAiPolish'
-import type { FinalResult, StartOptions } from './types'
+import type { ASRResult, FinalResult, StartOptions } from './types'
 
 /** One file transcription using a frozen profile; never switches the primary engine. */
 export async function transcribeWithProfile(
@@ -19,6 +19,7 @@ export async function transcribeWithProfile(
   chunks: ArrayBuffer[],
   options: StartOptions,
   isCurrent: () => boolean,
+  onRecognized?: (result: ASRResult) => void,
 ): Promise<FinalResult | null> {
   if (!isCurrent()) return null
   const bytes = new Uint8Array(chunks.reduce((sum, chunk) => sum + chunk.byteLength, 0))
@@ -70,6 +71,7 @@ export async function transcribeWithProfile(
       aiStatus: outcome.status,
     }
   }
+  onRecognized?.({ text: asrText, asrMs: result.elapsed_ms, durationSec })
   const polish = await polishWithClientAi({
     asrText,
     startOptions: options,

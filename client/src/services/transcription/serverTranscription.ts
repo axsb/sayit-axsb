@@ -2,7 +2,7 @@ import { withLegacyServerTextContext } from '../contextAware'
 import { getWSUrl } from '../runtimeConfig'
 import { polishWithClientAi } from './clientAiPolish'
 import { extractServerAiEvidence, policyFromSnapshot, resolveAndLogAiOutcome, serverShouldPolish } from './aiPolicy'
-import type { FinalResult, StartOptions } from './types'
+import type { ASRResult, FinalResult, StartOptions } from './types'
 
 /** A private connection for recorded audio, independent of the live provider socket. */
 export async function transcribeWithServer(
@@ -10,6 +10,7 @@ export async function transcribeWithServer(
   options: StartOptions,
   signal?: AbortSignal,
   wsUrl = getWSUrl(),
+  onRecognized?: (result: ASRResult) => void,
 ): Promise<FinalResult | null> {
   const ai = {
     snapshot: options.aiConfig,
@@ -121,6 +122,12 @@ export async function transcribeWithServer(
       try {
         if (msg.type === 'ready') {
           sendRecording(msg.capabilities?.text_context === true)
+        } else if (msg.type === 'asr') {
+          onRecognized?.({
+            text: msg.text || '',
+            asrMs: msg.asr_ms || 0,
+            durationSec: Number(msg.duration_sec || audioDurationSec),
+          })
         } else if (msg.type === 'final') {
           resolved = true
           cleanup()

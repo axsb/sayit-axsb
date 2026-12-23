@@ -45,6 +45,18 @@ describe('recorded audio target execution', () => {
     expect(mocks.invoke.mock.calls.some((call) => call[0] === 'preload_local_model')).toBe(false)
   })
 
+  it('reports the text recognized by a local backup', async () => {
+    const onRecognized = vi.fn()
+    await transcribeRecording(
+      { mode: 'local', modelId: 'backup-local' },
+      [new Int16Array(16000).buffer],
+      options,
+      new AbortController().signal,
+      onRecognized,
+    )
+    expect(onRecognized).toHaveBeenCalledWith(expect.objectContaining({ text: 'Recognized' }))
+  })
+
   it('cancels pending local work without polishing a late result', async () => {
     let complete!: (value: unknown) => void
     mocks.local.mockImplementation(() => new Promise((resolve) => { complete = resolve }))
