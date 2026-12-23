@@ -1,6 +1,7 @@
 export type RecorderState = 'idle' | 'recording' | 'processing'
 import { t } from '@/i18n'
 import type { CustomWaveColors, OverlayWaveTheme } from '@/lib/overlayWaveColors'
+import type { overlayPillPayload } from './overlayPill'
 
 export type { CustomWaveColors, OverlayWaveTheme }
 
@@ -28,6 +29,8 @@ export interface OverlayCommonPayload {
   showDuration: boolean
   baseWidth?: number
   barCount?: number
+  /** SayIt-Plus: look of the pill, see overlayPill.ts */
+  pill?: ReturnType<typeof overlayPillPayload>
   /**
    * 界面语言，随每次 overlay 更新一起下发。
    *

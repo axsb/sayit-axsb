@@ -22,6 +22,13 @@ import {
   type OverlayWaveTheme,
 } from '@/lib/overlayWaveColors'
 import { CustomWaveEditor } from './CustomWaveEditor'
+import { OverlayPillPreview, OverlayPillRows } from './OverlayPillSection'
+import {
+  DEFAULT_OVERLAY_PILL,
+  normalizeOverlayPill,
+  OVERLAY_PILL_KEY,
+  type OverlayPillSettings,
+} from '@/services/recorder/overlayPill'
 import { type TranslationKey } from '@/i18n'
 import { useT } from '@/i18n/useT'
 import { choiceCardClass } from '@/components/ui/choice-card'
@@ -178,6 +185,7 @@ export default function AppearancePage() {
   const [overlayShowDuration, setOverlayShowDuration] = useState(true)
   const [overlayWidth, setOverlayWidth] = useState<OverlayWidthPreset>('medium')
   const [streamingDisplay, setStreamingDisplay] = useState(false)
+  const [pill, setPill] = useState<OverlayPillSettings>(DEFAULT_OVERLAY_PILL) // SayIt-Plus
   // 读到已保存值之前，控件先隐藏、且不带过渡：避免「默认值 → 已保存值」闪一下。
   // 注意过渡也必须一起关掉 —— visibility:hidden 只是看不见，CSS 过渡照样会跑；
   // 隐藏期间选中项仍是默认值，揭开的同一刻颜色会从旧值过渡到新值，看起来就是
@@ -204,18 +212,20 @@ export default function AppearancePage() {
     //     同样可能先提交出一帧「已显示但值是默认值」。
     let cancelled = false
     void (async () => {
-      const [showDuration, streaming, waveTheme, waveCustom, width] = await Promise.all([
+      const [showDuration, streaming, waveTheme, waveCustom, width, savedPill] = await Promise.all([
         getSetting('overlayShowDuration', true).catch(() => true),
         getSetting('streamingDisplayEnabled', false).catch(() => false),
         getSetting('overlayWaveTheme', 'black-rainbow').catch(() => 'black-rainbow'),
         getSetting<unknown>('overlayWaveCustom', DEFAULT_CUSTOM_WAVE).catch(() => DEFAULT_CUSTOM_WAVE),
         getSetting('overlayWidth', 'medium').catch(() => 'medium'),
+        getSetting<unknown>(OVERLAY_PILL_KEY, DEFAULT_OVERLAY_PILL).catch(() => DEFAULT_OVERLAY_PILL),
       ])
       if (cancelled) return
       setOverlayShowDuration(Boolean(showDuration))
       setStreamingDisplay(Boolean(streaming))
       setOverlayWaveTheme(normalizeWaveTheme(waveTheme, 'black-rainbow'))
       setCustomWave(normalizeCustomWave(waveCustom))
+      setPill(normalizeOverlayPill(savedPill))
       const w = width as OverlayWidthPreset
       if (w === 'short' || w === 'medium' || w === 'long') setOverlayWidth(w)
       setReady(true)
@@ -282,6 +292,12 @@ export default function AppearancePage() {
     await refreshOverlaySettings()
   }
 
+  const handlePillChange = async (next: OverlayPillSettings) => {
+    setPill(next)
+    await setSetting(OVERLAY_PILL_KEY, next)
+    await refreshOverlaySettings()
+  }
+
   const handleToggleStreamingDisplay = () => {
     const next = !streamingDisplay
     setStreamingDisplay(next)
@@ -333,7 +349,9 @@ export default function AppearancePage() {
         <SettingsGroup icon={AudioLines} title={t('appearance.overlayStyle')}>
           {/* 预览：放在一块浅色底上，像它平时浮在桌面上的样子 */}
           <div className="my-4 flex flex-col items-center gap-2 rounded-xl bg-panel py-6">
-            <OverlayPreview theme={overlayWaveTheme} customWave={customWave} showDuration={overlayShowDuration} barCount={OVERLAY_WIDTH_PRESETS[overlayWidth].barCount} streaming={streamingDisplay} />
+            {pill.style === 'buttons'
+              ? <OverlayPillPreview pill={pill} theme={overlayWaveTheme} customWave={customWave} />
+              : <OverlayPreview theme={overlayWaveTheme} customWave={customWave} showDuration={overlayShowDuration} barCount={OVERLAY_WIDTH_PRESETS[overlayWidth].barCount} streaming={streamingDisplay} />}
           </div>
 
           <div className="py-3">
@@ -367,6 +385,10 @@ export default function AppearancePage() {
             )}
           </div>
 
+          <OverlayPillRows pill={pill} onChange={(next) => void handlePillChange(next)} animated={animate} />
+
+          {/* SayIt-Plus: width and elapsed time only exist in the classic look */}
+          {pill.style === 'classic' && <>
           <SettingsRow
             titleId="overlay-width-label"
             title={t('appearance.overlayWidth')}
@@ -389,6 +411,7 @@ export default function AppearancePage() {
             description={t('appearance.showDurationDesc')}
             control={<Switch checked={overlayShowDuration} onChange={handleToggleDuration} labelledBy="overlay-duration-label" noAnimation={!animate} hidden={!ready} />}
           />
+          </>}
 
           <SettingsRow
             titleId="overlay-streaming-label"

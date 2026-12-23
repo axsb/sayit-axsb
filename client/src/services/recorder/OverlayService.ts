@@ -17,6 +17,15 @@ import {
   type OverlayWidthPreset,
 } from './types'
 import type { MicSourceMode } from './micSourceReminder'
+import {
+  DEFAULT_OVERLAY_PILL,
+  normalizeOverlayPill,
+  OVERLAY_PILL_BAR_COUNT,
+  OVERLAY_PILL_KEY,
+  OVERLAY_PILL_WINDOW_WIDTH,
+  overlayPillPayload,
+  type OverlayPillSettings,
+} from './overlayPill'
 import type { ServerAiToast } from '../transcription/serverAiAvailability'
 
 type OverlayVisualState =
@@ -82,6 +91,10 @@ export class OverlayService {
   private showDuration = true
   private readySoundEnabled = true
   private widthPreset: OverlayWidthPreset = 'medium'
+  /** SayIt-Plus: look of the pill (overlayPill.ts) */
+  private pill: OverlayPillSettings = DEFAULT_OVERLAY_PILL
+  /** SayIt-Plus: the running "thinking" update, resent once the cleanup starts (showCleanupPhase) */
+  private thinkingPayload: Record<string, unknown> | null = null
   private lastFrameAt = 0
   private tickerId: ReturnType<typeof setInterval> | null = null
   private fallbackHideId: ReturnType<typeof setTimeout> | null = null
@@ -132,6 +145,7 @@ export class OverlayService {
     this.showDuration = Boolean(await getSetting('overlayShowDuration', true))
     this.readySoundEnabled = Boolean(await getSetting('readySoundEnabled', true))
     this.widthPreset = normalizeWidthPreset(await getSetting('overlayWidth', 'medium'))
+    this.pill = normalizeOverlayPill(await getSetting<unknown>(OVERLAY_PILL_KEY, DEFAULT_OVERLAY_PILL))
   }
 
   private readySoundCtx: AudioContext | null = null
@@ -187,14 +201,16 @@ export class OverlayService {
       theme: this.theme,
       customWave: this.customWave,
       showDuration: this.showDuration,
-      baseWidth: cfg.windowWidth,
-      barCount: cfg.barCount,
+      baseWidth: this.pill.style === 'buttons' ? OVERLAY_PILL_WINDOW_WIDTH : cfg.windowWidth,
+      barCount: this.getBarCount(),
+      pill: overlayPillPayload(this.pill),
       // 每次都带上：悬浮窗可能在语言切换之后才第一次创建，没有"只发一次"的时机。
       locale: getLocale(),
     }
   }
 
   getBarCount(): number {
+    if (this.pill.style === 'buttons') return OVERLAY_PILL_BAR_COUNT
     return OVERLAY_WIDTH_PRESETS[this.widthPreset].barCount
   }
 
@@ -393,7 +409,7 @@ export class OverlayService {
     this.currentState = 'thinking'
     // PTT Lab 也复用 thinking 动画，但没有真实录音代次；token=0 时只显示，绝不吞全局 Esc。
     this.enterTransientState(token > 0 ? 'cancel_processing' : 'off', token)
-    void bridge.updateOverlay({
+    this.thinkingPayload = {
       state: 'thinking',
       // 翻译和提问都一定会调 AI，星芒和「AI 整理中」的文案由 note 换成各自的
       ...((options.ai || options.note) && { thinkingAi: true }),
@@ -401,7 +417,16 @@ export class OverlayService {
       elapsedSec: clampSec(elapsedSec),
       ...this.getMicSourceHintPayload(),
       ...this.getCommonPayload(),
-    })
+    }
+    void bridge.updateOverlay(this.thinkingPayload)
+  }
+
+  /** SayIt-Plus: the transcript is here and the AI cleanup starts; the pill with buttons shows that as its own step. */
+  showCleanupPhase() {
+    const payload = this.thinkingPayload
+    if (this.currentState !== 'thinking' || !payload?.thinkingAi || this.pill.style !== 'buttons') return
+    this.thinkingPayload = null
+    void bridge.updateOverlay({ ...payload, thinkingPhase: 'cleanup' })
   }
 
   /**
@@ -607,6 +632,7 @@ export class OverlayService {
    */
   showAwaitingLateResult(graceSec: number, token: number) {
     this.currentState = 'thinking'
+    this.thinkingPayload = null // SayIt-Plus
     this.clearMicSourceHint()
     this.enterTransientState(token > 0 ? 'abandon_late_result' : 'off', token)
     void bridge.presentOverlay({

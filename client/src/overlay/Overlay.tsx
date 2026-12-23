@@ -19,6 +19,13 @@ import {
   type OverlayWaveTheme,
 } from '@/lib/overlayWaveColors'
 import { prefersReducedMotion, usePillMorph } from './pillMorph'
+import { ButtonPill, ButtonPillMessage } from './ButtonPill'
+import {
+  DEFAULT_OVERLAY_PILL,
+  normalizeOverlayPill,
+  sameOverlayPill,
+  type OverlayPillSettings,
+} from '../services/recorder/overlayPill'
 
 /**
  * `blank` 什么都不渲染，只在**隐藏窗口之前**用一下。
@@ -82,6 +89,9 @@ interface OverlayPayload {
   answerNote?: string
   /** thinking 时这次会走 AI 整理：文字换成「AI 整理中」并带星芒图标。 */
   thinkingAi?: boolean
+  /** SayIt-Plus: look of the pill, and whether the AI cleanup has started */
+  pill?: unknown
+  thinkingPhase?: 'cleanup'
   errorMessage?: string
   warning?: string
   /** warning 的严重级别：warn=琥珀（声音小/未检测到），error=红色高警（麦克风已被静音） */
@@ -135,6 +145,8 @@ export default function Overlay() {
   const [answerSources, setAnswerSources] = useState<AnswerSource[]>([])
   const [answerNote, setAnswerNote] = useState('')
   const [thinkingAi, setThinkingAi] = useState(false)
+  const [pill, setPill] = useState<OverlayPillSettings>(DEFAULT_OVERLAY_PILL)
+  const [cleanupPhase, setCleanupPhase] = useState(false)
   const [copyError, setCopyError] = useState(false)
   const [errorMessage, setErrorMessage] = useState('')
   const [toastText, setToastText] = useState('')
@@ -236,6 +248,7 @@ export default function Overlay() {
           pendingListeningVisualRef.current = false
         }
         setState(payload.state)
+        setCleanupPhase(payload.thinkingPhase === 'cleanup')
         if (payload.state !== 'listening') {
           setBars((prev) => Array(prev.length).fill(3))
           // 离开录音状态即清空实时文字气泡
@@ -269,6 +282,10 @@ export default function Overlay() {
         setElapsedSec(payload.elapsedSec)
       }
       if (typeof payload.showDuration === 'boolean') setShowDuration(payload.showDuration)
+      if (payload.pill) {
+        const next = normalizeOverlayPill(payload.pill)
+        setPill((prev) => (sameOverlayPill(prev, next) ? prev : next))
+      }
       if (payload.theme) setTheme(normalizeWaveTheme(payload.theme, 'black-blue'))
       if (payload.customWave) {
         // 每帧 payload 都会带一个新对象；内容没变就保留旧引用，否则下面按配色 memo 的
@@ -452,9 +469,16 @@ export default function Overlay() {
   const showMicSourceHint = Boolean(
     micSourceMode
     && micSourceLabel.trim()
+    && !(pill.style === 'buttons' && warning)
     && (visuallyListening || state === 'thinking'),
   )
-  const showModeHint = Boolean(modeLabel.trim() && (visuallyListening || state === 'thinking'))
+  // SayIt-Plus: the pill with buttons shows its warning in the row above; the window has room for one row, so the hints wait.
+  const pillNote = pill.style !== 'buttons'
+    ? undefined
+    : state === 'thinking'
+      ? (thinkingNote === 'late' ? t('overlay.awaitingLateResult') : undefined)
+      : (warning || undefined)
+  const showModeHint = Boolean(!pillNote && modeLabel.trim() && (visuallyListening || state === 'thinking'))
 
   const { text: timerText, countdown: inCountdown, remainingSec } = useMemo(
     () => formatRecordingTimer(elapsedSec),
@@ -957,6 +981,30 @@ export default function Overlay() {
               被窗口裁掉，看着像"两端被切平的圆角矩形"。给了宽度上限，压缩压力才会
               传到波形上（bars 的 min-w-0），胶囊本身始终保持完整的胶囊形状。
               用 100vw 而不是 max-w-full：父层宽度也是按内容算的，撑不出约束。 */}
+          {/* SayIt-Plus: the pill with buttons replaces the original one unless "Classic" is set */}
+          {pill.style === 'buttons' ? (state === 'toast' || state === 'error' ? (
+            <ButtonPillMessage
+              pill={pill}
+              text={state === 'toast' ? toastText : errorMessage || t('overlay.genericError')}
+              color={state === 'error' ? '#f87171' : toastTone === 'warn' ? '#fbbf24' : 'var(--overlay-text)'}
+            />
+          ) : (
+            <ButtonPill
+              pill={pill}
+              phase={state === 'thinking'
+                ? (cleanupPhase ? 'cleanup' : 'transcribing')
+                : (visuallyListening ? 'listening' : 'preparing')}
+              bars={bars}
+              palette={palette}
+              workColor={thinkingColor}
+              countdown={inCountdown ? `0:${String(remainingSec).padStart(2, '0')}` : undefined}
+              urgent={urgent}
+              note={pillNote}
+              noteTone={state === 'thinking' ? 'warn' : warningTone}
+              onCancel={() => { void bridge.notifyOverlayPillAction('discard').catch(() => { }) }}
+              onConfirm={() => { void bridge.notifyOverlayPillAction('finish').catch(() => { }) }}
+            />
+          )) : (
           <div
             ref={pillRef}
             className={`relative flex max-w-[calc(100vw-8px)] items-center overflow-hidden whitespace-nowrap rounded-full px-4 py-2${recordingPhase && recordingVisualPhase === 'preparing' ? ' overlay-pill-recording-waiting' : ''}${recordingPhase && recordingVisualPhase === 'listening' ? ' overlay-pill-recording-listening' : ''}`}
@@ -1139,6 +1187,7 @@ export default function Overlay() {
               </div>
             )}
           </div>
+          )}
         </div>
       )}
     </div>

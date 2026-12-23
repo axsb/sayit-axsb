@@ -4,7 +4,7 @@
 > release. Branch `plus` is the original plus one commit per change: DemonMartin's earlier
 > [SayIt-Plus](https://github.com/DemonMartin/SayIt-Plus) features, a hardened build (no built-in server, no update
 > check, no autostart on first run), OpenRouter hotwords, pausing media while recording, ASR fallback with retry,
-> and a shortcut to paste the last transcript again.
+> a shortcut to paste the last transcript again, and a recording overlay with buttons to discard or finish.
 > See the commit list on `plus` for details and dates. Everything below is the original README.
 
 <div align="center">

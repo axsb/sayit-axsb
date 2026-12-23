@@ -13,6 +13,7 @@
 
 import { IS_MAC } from '@/lib/platform'
 import { DEFAULT_CUSTOM_WAVE } from '@/lib/overlayWaveColors'
+import { DEFAULT_OVERLAY_PILL } from './recorder/overlayPill'
 
 export const DEFAULTS: Record<string, unknown> = {
 
@@ -161,6 +162,7 @@ export const DEFAULTS: Record<string, unknown> = {
   overlayWaveCustom: DEFAULT_CUSTOM_WAVE,
   overlayShowDuration: true, // 是否显示录音时长。可选: true | false
   overlayWidth: 'short', // 可选: 'short' | 'medium' | 'long'
+  overlayPill: DEFAULT_OVERLAY_PILL, // SayIt-Plus: look of the overlay pill, see recorder/overlayPill.ts
 
   // ── 流式实时显示 ──
   // 打开后，支持流式的 ASR 模型（豆包、千问实时）在识别阶段会把实时文字显示在悬浮窗上。

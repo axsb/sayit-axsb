@@ -1,3 +1,5 @@
+mod pill_hit; // SayIt-Plus
+
 use serde_json::{json, Map, Value};
 use std::sync::atomic::{AtomicI64, AtomicU64, Ordering};
 use std::sync::Mutex;
@@ -271,6 +273,7 @@ impl WindowState {
         }
         spawn_render_watchdog(app.clone(), show_id);
         spawn_topmost_keeper(app.clone(), show_id);
+        pill_hit::spawn(app.clone(), show_id); // SayIt-Plus
         show_id
     }
 
@@ -661,7 +664,8 @@ impl WindowState {
                 .map(|s| !s.trim().is_empty())
                 .unwrap_or(false)
         };
-        let mic_hint_on = non_empty("micSourceLabel") || non_empty("modeLabel");
+        let mic_hint_on = non_empty("micSourceLabel") || non_empty("modeLabel")
+            || pill_hit::needs_note_row(data); // SayIt-Plus
         let candidate_layout = if state == Some("fallback") {
             OverlayLayout::Fallback
         } else if state == Some("failure") {

@@ -655,6 +655,19 @@ export function onOverlayOpenLink(cb: (data: { url: string }) => void) {
   return () => { unlisten.then((fn) => fn()) }
 }
 
+/** SayIt-Plus: ✓ (finish) and ✕ (discard) on the overlay pill; the main window owns the recording. */
+export type OverlayPillAction = 'finish' | 'discard'
+const OVERLAY_PILL_ACTION = 'overlay-pill-action'
+
+export function notifyOverlayPillAction(action: OverlayPillAction) {
+  return emit(OVERLAY_PILL_ACTION, { action })
+}
+
+export function onOverlayPillAction(cb: (data: { action: OverlayPillAction }) => void) {
+  const unlisten = listen<{ action: OverlayPillAction }>(OVERLAY_PILL_ACTION, (event) => cb(event.payload))
+  return () => { unlisten.then((fn) => fn()) }
+}
+
 /** 这份 AI 配置能不能用模型自带的联网搜索：deepseek / qwen / zhipu / openrouter，不能则空串。 */
 export function aiBuiltinSearchSupport(config: { provider: string; apiUrl: string; apiKey: string; model: string }) {
   return invoke<string>('ai_builtin_search_support', {

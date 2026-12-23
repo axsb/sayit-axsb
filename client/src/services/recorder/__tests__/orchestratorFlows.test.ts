@@ -69,6 +69,7 @@ vi.mock('../../bridge', () => {
     onToggleAsk: h.on('ask'),
     onVoiceActionUp: h.on('voice-action-up'),
     onPasteLastTranscript: h.on('pasteLast'), // SayIt-Plus
+    onOverlayPillAction: h.on('pill'), // SayIt-Plus
     getPTTPhysicalKeyStates: vi.fn(() => Promise.resolve([])), // SayIt-Plus
     onOverlayOpenLink: h.on('open-link'),
     onPTTTimeoutWarning: h.on('timeout-warning'),
@@ -817,6 +818,80 @@ describe('RecorderOrchestrator 免提与中途断线', () => {
     emit('ptt-up')
     await flush()
     expect(provider.stop).not.toHaveBeenCalled()
+  })
+})
+
+// SayIt-Plus: ✓ and ✕ on the overlay pill
+describe('RecorderOrchestrator overlay pill buttons', () => {
+  const phases = () => vi.mocked(bridge.updateOverlay).mock.calls
+    .map((c) => c[0] as { state?: string; thinkingPhase?: string })
+    .filter((p) => p.state === 'thinking')
+    .map((p) => p.thinkingPhase ?? 'transcribing')
+
+  const startHandsFree = async () => {
+    await startedOrchestrator()
+    emit('hands-free')
+    await flush()
+    feedAudio(2)
+    await flush()
+    expect(orch.getState()).toBe('recording')
+  }
+
+  it('✓ finishes a hands-free recording and the text is inserted', async () => {
+    await startHandsFree()
+    emit('pill', { action: 'finish' })
+    await flush(60)
+    expect(orch.getState()).toBe('processing')
+    expect(provider.stop).toHaveBeenCalledTimes(1)
+
+    provider.callbacks!.onFinal(finalResult('fertig'))
+    await flush(60)
+    expect(vi.mocked(bridge.pasteText).mock.calls[0][0]).toBe('fertig')
+  })
+
+  it('✕ discards the recording: nothing is sent, inserted or kept', async () => {
+    await startHandsFree()
+    emit('pill', { action: 'discard' })
+    await flush(60)
+    expect(orch.getState()).toBe('idle')
+    expect(provider.stop).not.toHaveBeenCalled()
+    expect(provider.cancel).toHaveBeenCalled()
+    expect(bridge.pasteText).not.toHaveBeenCalled()
+    expect(store.history).toHaveLength(0)
+  })
+
+  it('✕ while processing discards the result that arrives later', async () => {
+    await startHandsFree()
+    emit('pill', { action: 'finish' })
+    await flush(60)
+    emit('pill', { action: 'discard' })
+    await flush(60)
+    expect(orch.getState()).toBe('idle')
+    provider.callbacks!.onFinal(finalResult('zu spät'))
+    await flush(60)
+    expect(bridge.pasteText).not.toHaveBeenCalled()
+  })
+
+  it('a click without a running dictation does nothing', async () => {
+    await startedOrchestrator()
+    emit('pill', { action: 'finish' })
+    emit('pill', { action: 'discard' })
+    await flush()
+    expect(orch.getState()).toBe('idle')
+    expect(provider.stop).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    [true, ['transcribing', 'cleanup']],
+    [false, ['transcribing']],
+  ])('AI cleanup on: %s -> steps shown: %j', async (aiEnabled, steps) => {
+    h.state.settings = { aiEnabled }
+    await startHandsFree()
+    emit('pill', { action: 'finish' })
+    await flush(60)
+    expect(phases()).toEqual(['transcribing'])
+    provider.callbacks!.onASR({ text: 'hallo', asrMs: 10, durationSec: 2 })
+    expect(phases()).toEqual(steps)
   })
 })
 

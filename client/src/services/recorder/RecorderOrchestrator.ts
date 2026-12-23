@@ -272,6 +272,8 @@ export class RecorderOrchestrator {
   private clientRuntimeInfoLoaded = false
   private userStats: UserStats = createDefaultUserStats()
 
+  /** SayIt-Plus: the Esc handler, shared with ✕ on the overlay pill */
+  private onEscape: Parameters<typeof bridge.onEscapeAction>[0] = () => { }
   private readonly overlayWaveState = createWaveformBarState()
   private readonly overlayService = new OverlayService(() => this.getLiveElapsedSec())
   /** 音量两档提醒、系统静音判定、本次录音的音频统计。 */
@@ -490,7 +492,7 @@ export class RecorderOrchestrator {
       if (presetId) void this.handlePresetSwitch(presetId)
     })
 
-    bridge.onEscapeAction(({ mode, token }) => {
+    bridge.onEscapeAction(this.onEscape = ({ mode, token }) => {
       if (mode === 'cancel_recording') {
         // Esc 可能在录音 stop 已发起、事件尚在 dispatcher 队列时到达；若此时已进入
         // 可逆 processing，沿用同一 run token 取消，避免用户明明按了却被竞态吞掉。
@@ -665,6 +667,9 @@ export class RecorderOrchestrator {
     })
     // SayIt-Plus: put the last transcript at the cursor again (recorder/pasteLastTranscript.ts)
     bridge.onPasteLastTranscript(() => { void this.pasteLastTranscript() })
+
+    // SayIt-Plus: ✓ and ✕ on the overlay pill
+    bridge.onOverlayPillAction(({ action }) => this.handlePillAction(action))
 
     // 答案卡上的来源链接。只放行 http(s)：链接来自模型的回答，不能把任意协议交给系统打开。
     bridge.onOverlayOpenLink(({ url }) => {
@@ -1093,6 +1098,22 @@ export class RecorderOrchestrator {
     }
   }
 
+  /** SayIt-Plus: ✕ does what Esc does, ✓ what the second press of the dictation key does. */
+  private handlePillAction(action: bridge.OverlayPillAction) {
+    addRuntimeEvent('info', 'ptt', `overlay pill -> ${action}`, { recorderState: this.state })
+    if (action === 'finish') {
+      if (this.state !== 'recording') return
+      this.handsFreeMode = false
+      void this.stopRecording()
+      return
+    }
+    // After a timeout Esc only gives up on inserting the late result; the recording stays in the history.
+    const waitingForLateResult = this.state !== 'recording' && this.lateResultRunId !== 0
+    this.onEscape(waitingForLateResult
+      ? { mode: 'abandon_late_result', token: this.lateResultRunId }
+      : { mode: 'cancel_recording', token: this.activeRunId })
+  }
+
   private cancelProcessing(token: number) {
     if (
       this.state !== 'processing'
@@ -1161,7 +1182,10 @@ export class RecorderOrchestrator {
       onASR: (result) => {
         if (this.state !== 'processing') return
         if (this.run.finalHandledInCurrentRun) return
-        if (result.text && result.text.trim() !== '') return
+        if (result.text && result.text.trim() !== '') {
+          this.overlayService.showCleanupPhase() // SayIt-Plus
+          return
+        }
 
         const runId = this.activeRunId
         if (!this.isRunCurrent(runId)) return
